@@ -70,6 +70,14 @@ export default function ContractRichTextEditor({
     return () => onEditorReady?.(null)
   }, [editor, onEditorReady])
 
+  useEffect(() => {
+    if (!editor) return
+    const currentHtml = editor.getHTML()
+    if (content !== currentHtml) {
+      editor.commands.setContent(content, { emitUpdate: false })
+    }
+  }, [content, editor])
+
   return (
     <div className="contract-editor-shell overflow-hidden rounded-lg border border-slate-200 bg-white">
       <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50 p-2 print:hidden" role="toolbar" aria-label="Formato del contrato">

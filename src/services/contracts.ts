@@ -3,6 +3,7 @@ import { deleteContract, getSignedContractUrl, uploadContract } from './supabase
 
 export interface ContractTemplate {
   id: string
+  title?: string | null
   version: number
   content: string
   is_active: boolean
@@ -268,20 +269,67 @@ export function renderContractTemplate(template: string, company: ContractCompan
   })
 }
 
+export async function getContractTemplates(): Promise<ContractTemplate[]> {
+  const { data, error } = await supabase
+    .from('contract_templates')
+    .select('id, title, version, content, is_active, created_at')
+    .order('version', { ascending: false })
+  if (error) throw new Error(`No se pudieron cargar las plantillas: ${error.message}`)
+  return (data ?? []) as ContractTemplate[]
+}
+
 export async function getActiveContractTemplate(): Promise<ContractTemplate> {
   const { data, error } = await supabase
     .from('contract_templates')
-    .select('id, version, content, is_active, created_at')
+    .select('id, title, version, content, is_active, created_at')
     .eq('is_active', true)
-    .single()
-  if (error) throw new Error(`No se pudo cargar la plantilla activa: ${error.message}`)
+    .order('version', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (error) {
+    throw new Error(`No se pudo cargar la plantilla activa: ${error.message}`)
+  }
+
+  if (!data) {
+    return {
+      id: 'default-local',
+      title: 'Oficina Virtual Base',
+      version: 0,
+      content: DEFAULT_CONTRACT_TEMPLATE,
+      is_active: true,
+      created_at: new Date().toISOString(),
+    }
+  }
+
   return data as ContractTemplate
 }
 
-export async function saveContractTemplate(content: string): Promise<ContractTemplate> {
-  const { data, error } = await supabase.rpc('save_contract_template', { template_content: content })
-  if (error) throw new Error(`No se pudo guardar la plantilla: ${error.message}`)
-  return data as ContractTemplate
+export async function saveContractTemplate(
+  content: string,
+  title?: string | null,
+): Promise<ContractTemplate> {
+  const cleanTitle = title?.trim() || null
+  const { data, error } = await supabase.rpc('save_contract_template', {
+    template_content: content,
+    template_title: cleanTitle,
+  })
+
+  if (error) {
+    throw new Error(`No se pudo guardar la plantilla: ${error.message}`)
+  }
+
+  const savedRow = Array.isArray(data) ? data[0] : data
+  if (savedRow && typeof savedRow === 'object' && 'content' in savedRow) {
+    return savedRow as ContractTemplate
+  }
+
+  const latest = await getActiveContractTemplate()
+  return {
+    ...latest,
+    title: cleanTitle ?? latest.title,
+    content,
+  }
 }
 
 export async function getContractCompany(id: string): Promise<ContractCompany> {
