@@ -51,6 +51,11 @@ function sameId(a: unknown, b: unknown) {
   return String(a) === String(b)
 }
 
+function isPdfDocument(doc: any) {
+  const target = String(doc?.file_name || doc?.file_path || '').toLowerCase()
+  return target.endsWith('.pdf')
+}
+
 function getErrorMessage(error: unknown) {
   if (error instanceof Error) return error.message
 
@@ -92,39 +97,12 @@ function storagePath(personId: string | number, file: File): string {
   return `externos/${personId}/${unique}.${extension}`
 }
 
-function dataUrlToBlob(dataUrl: string) {
-  const comma = dataUrl.indexOf(',')
-
-  if (!dataUrl.startsWith('data:') || comma < 0) {
-    throw new Error('El archivo guardado tiene un formato inválido.')
-  }
-
-  const header = dataUrl.slice(0, comma)
-  const content = dataUrl.slice(comma + 1)
-
-  const mime =
-    header.match(/^data:([^;,]+)/)?.[1] ||
-    'application/octet-stream'
-
-  if (!header.includes(';base64')) {
-    return new Blob([decodeURIComponent(content)], { type: mime })
-  }
-
-  const binary = atob(content)
-  const bytes = new Uint8Array(binary.length)
-
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i)
-  }
-
-  return new Blob([bytes], { type: mime })
-}
-
 export default function ExternosPage() {
   const [people, setPeople] = useState<any[]>([])
   const [docs, setDocs] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState('')
+  const [canViewPdf, setCanViewPdf] = useState(false)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -139,6 +117,7 @@ export default function ExternosPage() {
   const [busy, setBusy] = useState('')
   const operationRef = useRef(false)
 
+  const [viewingId, setViewingId] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(
     null
   )
@@ -146,6 +125,48 @@ export default function ExternosPage() {
 
   useEffect(() => {
     void fetchData()
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    async function checkUserRole() {
+      try {
+        const {
+          data: { user }
+        } = await supabase.auth.getUser()
+
+        if (!user?.id) {
+          if (active) setCanViewPdf(false)
+          return
+        }
+
+        const { data, error } = await supabase
+          .from('user_roles')
+          .select('role')
+          .eq('user_id', user.id)
+          .maybeSingle()
+
+        if (error) throw error
+
+        const normalizedRole = String(data?.role || '').toLowerCase()
+
+        if (active) {
+          setCanViewPdf(['admin', 'rrhh'].includes(normalizedRole))
+        }
+      } catch (err) {
+        console.error('Error consultando user_roles:', err)
+        if (active) {
+          setCanViewPdf(false)
+        }
+      }
+    }
+
+    void checkUserRole()
+
+    return () => {
+      active = false
+    }
   }, [])
 
   async function fetchData() {
@@ -352,38 +373,101 @@ export default function ExternosPage() {
     }
   }
 
+  async function handleViewPdf(doc: any) {
+    if (!canViewPdf || !isPdfDocument(doc)) return
+    if (!beginOperation('Abriendo PDF...')) return
+    setViewingId(String(doc.id))
+
+    try {
+      if (doc.file_path) {
+        const { data, error } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .createSignedUrl(doc.file_path, 120)
+
+        if (error) throw error
+        if (!data?.signedUrl) {
+          throw new Error('No se pudo generar el enlace del PDF.')
+        }
+
+        window.open(data.signedUrl, '_blank', 'noopener,noreferrer')
+        return
+      }
+
+      const { data, error } = await supabase
+        .from('rrhh_documentos')
+        .select('file_data')
+        .eq('id', doc.id)
+        .eq('person_id', doc.person_id)
+        .single()
+
+      if (error) throw error
+      if (!data?.file_data) {
+        throw new Error('Este documento no tiene un PDF adjunto.')
+      }
+
+      const res = await fetch(data.file_data)
+      const blob = await res.blob()
+      const pdfBlob =
+        blob.type === 'application/pdf'
+          ? blob
+          : new Blob([blob], { type: 'application/pdf' })
+      const url = URL.createObjectURL(pdfBlob)
+
+      window.open(url, '_blank', 'noopener,noreferrer')
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (error) {
+      console.error('Error abriendo PDF:', error)
+      alert(`No se pudo abrir el PDF: ${getErrorMessage(error)}`)
+    } finally {
+      setViewingId(null)
+      finishOperation()
+    }
+  }
+
   async function handleDownload(doc: any) {
     if (!beginOperation('Descargando archivo...')) return
     setDownloadingId(String(doc.id))
 
     try {
-      let blob: Blob
-      let filename = doc.file_name || 'documento'
+      const filename = doc.file_name || 'documento'
 
       if (doc.file_path) {
         const { data, error } = await supabase.storage
           .from(STORAGE_BUCKET)
-          .download(doc.file_path)
+          .createSignedUrl(doc.file_path, 60, {
+            download: filename
+          })
         if (error) throw error
-        blob = data
-      } else {
-        // Compatibilidad con archivos anteriores a la migración.
-        const { data, error } = await supabase
-          .from('rrhh_documentos')
-          .select('file_data, file_name')
-          .eq('id', doc.id)
-          .eq('person_id', doc.person_id)
-          .single()
-        if (error) throw error
-        if (!data?.file_data) throw new Error('Este documento no tiene un archivo adjunto.')
-        blob = dataUrlToBlob(data.file_data)
-        filename = data.file_name || filename
+        if (!data?.signedUrl) {
+          throw new Error('No se pudo generar el enlace de descarga.')
+        }
+
+        const link = document.createElement('a')
+        link.href = data.signedUrl
+        link.download = filename
+        link.rel = 'noopener noreferrer'
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        return
       }
 
+      // Compatibilidad con archivos anteriores a la migración.
+      const { data, error } = await supabase
+        .from('rrhh_documentos')
+        .select('file_data, file_name')
+        .eq('id', doc.id)
+        .eq('person_id', doc.person_id)
+        .single()
+      if (error) throw error
+      if (!data?.file_data) throw new Error('Este documento no tiene un archivo adjunto.')
+
+      const res = await fetch(data.file_data)
+      const blob = await res.blob()
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = filename
+      link.download = data.file_name || filename
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -889,6 +973,19 @@ export default function ExternosPage() {
                       </div>
 
                       <div className="flex gap-2 shrink-0">
+                        {canViewPdf && isPdfDocument(doc) && (
+                          <button
+                            type="button"
+                            disabled={!!busy}
+                            onClick={() => void handleViewPdf(doc)}
+                            className={buttonClass}
+                          >
+                            {viewingId === String(doc.id)
+                              ? 'Abriendo...'
+                              : 'Ver PDF'}
+                          </button>
+                        )}
+
                         <button
                           type="button"
                           disabled={!!busy}
@@ -1060,4 +1157,4 @@ export default function ExternosPage() {
       )}
     </div>
   )
-} 
+}

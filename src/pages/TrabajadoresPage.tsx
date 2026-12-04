@@ -101,31 +101,9 @@ function createStoragePath(personId: string | number, file: File) {
   return `trabajadores/${personId}/${uniqueId}.${extension}`
 }
 
-function dataUrlToBlob(dataUrl: string) {
-  const comma = dataUrl.indexOf(',')
-
-  if (!dataUrl.startsWith('data:') || comma < 0) {
-    throw new Error('El archivo guardado tiene un formato inválido.')
-  }
-
-  const header = dataUrl.slice(0, comma)
-  const content = dataUrl.slice(comma + 1)
-  const mime =
-    header.match(/^data:([^;,]+)/)?.[1] ||
-    'application/octet-stream'
-
-  if (!header.includes(';base64')) {
-    return new Blob([decodeURIComponent(content)], { type: mime })
-  }
-
-  const binary = atob(content)
-  const bytes = new Uint8Array(binary.length)
-
-  for (let i = 0; i < binary.length; i++) {
-    bytes[i] = binary.charCodeAt(i)
-  }
-
-  return new Blob([bytes], { type: mime })
+function isPdfDocument(doc: any) {
+  const target = String(doc?.file_name || doc?.file_path || '').toLowerCase()
+  return target.endsWith('.pdf')
 }
 
 export default function TrabajadoresPage() {
@@ -133,6 +111,7 @@ export default function TrabajadoresPage() {
   const [docs, setDocs] = useState<any[]>([])
   const [loading, setLoading] = useState(true)
   const [pageError, setPageError] = useState('')
+  const [canViewPdf, setCanViewPdf] = useState(false)
 
   const [search, setSearch] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
@@ -153,6 +132,7 @@ export default function TrabajadoresPage() {
   const [busy, setBusy] = useState('')
   const operationRef = useRef(false)
 
+  const [viewingId, setViewingId] = useState<string | null>(null)
   const [downloadingId, setDownloadingId] = useState<string | null>(
     null
   )
@@ -160,6 +140,48 @@ export default function TrabajadoresPage() {
 
   useEffect(() => {
     void fetchData()
+  }, [])
+
+  useEffect(() => {
+    let active = true
+
+    async function checkUserRole() {
+      try {
+        const {
+          data: { user }
+        } = await supabase.auth.getUser()
+
+        if (!user?.id) {
+          if (active) setCanViewPdf(false)
+          return
+        }
+
+        const { data, error } = await supabase
+          .from('user_roles')
+          .select('role')
+          .eq('user_id', user.id)
+          .maybeSingle()
+
+        if (error) throw error
+
+        const normalizedRole = String(data?.role || '').toLowerCase()
+
+        if (active) {
+          setCanViewPdf(['admin', 'rrhh'].includes(normalizedRole))
+        }
+      } catch (err) {
+        console.error('Error consultando user_roles:', err)
+        if (active) {
+          setCanViewPdf(false)
+        }
+      }
+    }
+
+    void checkUserRole()
+
+    return () => {
+      active = false
+    }
   }, [])
 
   async function fetchData() {
@@ -420,44 +442,106 @@ export default function TrabajadoresPage() {
     }
   }
 
+  async function handleViewPdf(doc: any) {
+    if (!canViewPdf || !isPdfDocument(doc)) return
+    if (viewingId || downloadingId || deletingId) return
+
+    setViewingId(String(doc.id))
+
+    try {
+      if (doc.file_path) {
+        const { data, error } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .createSignedUrl(doc.file_path, 120)
+
+        if (error) throw error
+        if (!data?.signedUrl) {
+          throw new Error('No se pudo generar el enlace del PDF.')
+        }
+
+        window.open(data.signedUrl, '_blank', 'noopener,noreferrer')
+        return
+      }
+
+      const { data, error } = await supabase
+        .from('rrhh_documentos')
+        .select('file_data')
+        .eq('id', doc.id)
+        .eq('person_id', doc.person_id)
+        .single()
+
+      if (error) throw error
+      if (!data?.file_data) {
+        throw new Error('Este documento no tiene un PDF adjunto.')
+      }
+
+      const res = await fetch(data.file_data)
+      const blob = await res.blob()
+      const pdfBlob =
+        blob.type === 'application/pdf'
+          ? blob
+          : new Blob([blob], { type: 'application/pdf' })
+      const url = URL.createObjectURL(pdfBlob)
+
+      window.open(url, '_blank', 'noopener,noreferrer')
+      window.setTimeout(() => URL.revokeObjectURL(url), 60000)
+    } catch (error) {
+      console.error('Error abriendo PDF:', error)
+      alert(`No se pudo abrir el PDF: ${getErrorMessage(error)}`)
+    } finally {
+      setViewingId(null)
+    }
+  }
+
   async function handleDownload(doc: any) {
-    if (!beginOperation('Descargando archivo...')) return
+    if (viewingId || downloadingId || deletingId) return
 
     setDownloadingId(String(doc.id))
 
     try {
-      let blob: Blob
-      let fileName = doc.file_name || 'documento'
+      const fileName = doc.file_name || 'documento'
 
       if (doc.file_path) {
         const { data, error } = await supabase.storage
           .from(STORAGE_BUCKET)
-          .download(doc.file_path)
+          .createSignedUrl(doc.file_path, 60, {
+            download: fileName
+          })
 
         if (error) throw error
-        if (!data) throw new Error('No se pudo descargar el archivo.')
-        blob = data
-      } else {
-        // Compatibilidad con documentos antiguos que siguen en file_data.
-        const { data, error } = await supabase
-          .from('rrhh_documentos')
-          .select('file_data, file_name')
-          .eq('id', doc.id)
-          .eq('person_id', doc.person_id)
-          .single()
-
-        if (error) throw error
-        if (!data?.file_data) {
-          throw new Error('Este documento no tiene un archivo adjunto.')
+        if (!data?.signedUrl) {
+          throw new Error('No se pudo generar el enlace de descarga.')
         }
-        blob = dataUrlToBlob(data.file_data)
-        fileName = data.file_name || fileName
+
+        const link = document.createElement('a')
+        link.href = data.signedUrl
+        link.download = fileName
+        link.rel = 'noopener noreferrer'
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        return
       }
 
+      // Compatibilidad con documentos antiguos que siguen en file_data.
+      const { data, error } = await supabase
+        .from('rrhh_documentos')
+        .select('file_data, file_name')
+        .eq('id', doc.id)
+        .eq('person_id', doc.person_id)
+        .single()
+
+      if (error) throw error
+      if (!data?.file_data) {
+        throw new Error('Este documento no tiene un archivo adjunto.')
+      }
+
+      const res = await fetch(data.file_data)
+      const blob = await res.blob()
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = fileName
+      link.download = data.file_name || fileName
       document.body.appendChild(link)
       link.click()
       link.remove()
@@ -467,7 +551,6 @@ export default function TrabajadoresPage() {
       alert(`No se pudo descargar: ${getErrorMessage(error)}`)
     } finally {
       setDownloadingId(null)
-      finishOperation()
     }
   }
 
@@ -1147,9 +1230,30 @@ export default function TrabajadoresPage() {
                       </div>
 
                       <div className="flex gap-2 shrink-0">
+                        {canViewPdf && isPdfDocument(doc) && (
+                          <button
+                            type="button"
+                            disabled={
+                              !!busy ||
+                              viewingId === String(doc.id) ||
+                              downloadingId === String(doc.id)
+                            }
+                            onClick={() => void handleViewPdf(doc)}
+                            className={buttonClass}
+                          >
+                            {viewingId === String(doc.id)
+                              ? 'Abriendo...'
+                              : 'Ver PDF'}
+                          </button>
+                        )}
+
                         <button
                           type="button"
-                          disabled={!!busy}
+                          disabled={
+                            !!busy ||
+                            downloadingId === String(doc.id) ||
+                            viewingId === String(doc.id)
+                          }
                           onClick={() => void handleDownload(doc)}
                           className={buttonClass}
                         >
@@ -1312,7 +1416,7 @@ export default function TrabajadoresPage() {
                   </button>
                 </div>
               </form>
-            )}  
+            )}
           </div>
         </div>
       )}
