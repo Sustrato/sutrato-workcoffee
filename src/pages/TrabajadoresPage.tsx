@@ -1312,7 +1312,7 @@ export default function TrabajadoresPage() {
                   </button>
                 </div>
               </form>
-            )}
+            )}  
           </div>
         </div>
       )}
