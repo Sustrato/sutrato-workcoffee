@@ -43,6 +43,12 @@ interface UsoOficina {
   created_at?: string
 }
 
+interface ResponsableEquipo {
+  id: string
+  nombre: string
+  activo: boolean
+}
+
 const normalizarRut = (valor: string) => {
   if (!valor) return ''
   return valor.toLowerCase().replace(/[\.\-\s]/g, '')
@@ -52,42 +58,48 @@ export default function ClientesParticularesPage() {
   const [clientes, setClientes] = useState<ClienteParticular[]>([])
   const [searchTerm, setSearchTerm] = useState('')
   const [loading, setLoading] = useState(false)
-  
+
+  const [esAdmin, setEsAdmin] = useState(false)
+  const [responsables, setResponsables] = useState<ResponsableEquipo[]>([])
+  const [nuevoResponsable, setNuevoResponsable] = useState('')
+  const [mostrarGestionResponsables, setMostrarGestionResponsables] = useState(false)
+  const [guardandoResponsable, setGuardandoResponsable] = useState(false)
+
   const [oficinasLibresAhora, setOficinasLibresAhora] = useState<string[]>([])
-  
+
   const [mensajeExito, setMensajeExito] = useState<string | null>(null)
   const [mensajeError, setMensajeError] = useState<string | null>(null)
-  
+
   const mostrarExito = (msg: string) => {
     setMensajeExito(msg)
     setMensajeError(null)
     setTimeout(() => setMensajeExito(null), 4000)
   }
-  
+
   const mostrarError = (msg: string) => {
     setMensajeError(msg)
     setMensajeExito(null)
     setTimeout(() => setMensajeError(null), 5000)
   }
-  
+
   const [isClienteModalOpen, setIsClienteModalOpen] = useState(false)
   const [isArriendoModalOpen, setIsArriendoModalOpen] = useState(false)
   const [isQrModalOpen, setIsQrModalOpen] = useState(false)
   const [isUploadModalOpen, setIsUploadModalOpen] = useState(false)
-  
+
   const [clienteQrSeleccionado, setClienteQrSeleccionado] = useState<any>(null)
   const [clienteUploadSeleccionado, setClienteUploadSeleccionado] = useState<ClienteParticular | null>(null)
   const [zohoFileManual, setZohoFileManual] = useState<File | null>(null)
   const [uploadingZohoManual, setUploadingZohoManual] = useState(false)
-  
+
   const [editingClienteId, setEditingClienteId] = useState<string | null>(null)
   const [editingVisitaId, setEditingVisitaId] = useState<string | null>(null)
-  
+
   const [clienteAEliminar, setClienteAEliminar] = useState<ClienteParticular | null>(null)
   const [confirmacionTexto, setConfirmacionTexto] = useState('')
   const [visitaAEliminar, setVisitaAEliminar] = useState<UsoOficina | null>(null)
   const [confirmacionVisitaTexto, setConfirmacionVisitaTexto] = useState('')
-  
+
   const [nombreCompleto, setNombreCompleto] = useState('')
   const [rut, setRut] = useState('')
   const [telefono, setTelefono] = useState('')
@@ -95,7 +107,7 @@ export default function ClientesParticularesPage() {
   const [empresa, setEmpresa] = useState('')
   const [rutEmpresa, setRutEmpresa] = useState('')
   const [obsCliente, setObsCliente] = useState('')
-  
+
   // 📌 Fecha actual mínima permitida (hoy en adelante)
   const hoyStr = new Date().toISOString().split('T')[0]
 
@@ -104,12 +116,12 @@ export default function ClientesParticularesPage() {
   const [fechaIngreso, setFechaIngreso] = useState(hoyStr)
   const [fechaTermino, setFechaTermino] = useState(hoyStr)
   const [modalidad, setModalidad] = useState('Por hora')
-  
+
   const [historialVisitasCliente, setHistorialVisitasCliente] = useState<UsoOficina[]>([])
-  
+
   const [horaIngreso, setHoraIngreso] = useState('09:00')
   const [horaSalida, setHoraSalida] = useState('10:00')
-  
+
   const [showPautaIngreso, setShowPautaIngreso] = useState(false)
   const [showPautaSalida, setShowPautaSalida] = useState(false)
   const pautaIngresoRef = useRef<HTMLDivElement>(null)
@@ -132,18 +144,117 @@ export default function ClientesParticularesPage() {
   const [valorCalculado, setValorCalculado] = useState(3000)
   const [estadoPago, setEstadoPago] = useState('Pagado')
   const [formaPago, setFormaPago] = useState('Transferencia')
-  
-  const [iniciadoPorVisita, setIniciadoPorVisita] = useState('Damián')
+
+  const [iniciadoPorVisita, setIniciadoPorVisita] = useState('')
   const [cobradoPorVisita, setCobradoPorVisita] = useState('')
-  
+
   const [montoLiquidoCustom, setMontoLiquidoCustom] = useState(3000)
-  
+
   const listaTodasOficinas = [
-    'Oficina 1', 'Oficina 2', 'Oficina 3', 'Oficina 4', 
-    'Oficina 5', 'Oficina 6', 'Oficina 7', 
+    'Oficina 1', 'Oficina 2', 'Oficina 3', 'Oficina 4',
+    'Oficina 5', 'Oficina 6', 'Oficina 7',
     'Sala de Reuniones A', 'Sala de Reuniones B'
   ]
   const [reservasDelDiaModal, setReservasDelDiaModal] = useState<any[]>([])
+
+  const verificarRolAdmin = async () => {
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) {
+      setEsAdmin(false)
+      return
+    }
+
+    const { data, error } = await supabase
+      .from('user_roles')
+      .select('role')
+      .eq('user_id', user.id) // Si la columna del usuario se llama 'id', cámbiala a .eq('id', user.id)
+      .maybeSingle()
+
+    if (error) {
+      console.error('Error verificando rol:', error.message)
+      setEsAdmin(false)
+      return
+    }
+
+    setEsAdmin(data?.role === 'admin')
+  }
+
+  const fetchResponsables = async () => {
+    const { data, error } = await supabase
+      .from('responsables_equipo')
+      .select('id, nombre, activo')
+      .eq('activo', true)
+      .order('nombre', { ascending: true })
+
+    if (error) {
+      console.error('Error al cargar responsables:', error.message)
+      return
+    }
+
+    if (data) {
+      setResponsables(data)
+      if (data.length > 0 && !iniciadoPorVisita) {
+        setIniciadoPorVisita(data[0].nombre)
+      }
+    }
+  }
+
+  const handleAgregarResponsable = async () => {
+    if (!esAdmin) return
+    const limpio = nuevoResponsable.trim()
+    if (!limpio) return
+
+    setGuardandoResponsable(true)
+    try {
+      const { error } = await supabase
+        .from('responsables_equipo')
+        .upsert({ nombre: limpio, activo: true }, { onConflict: 'nombre' })
+
+      if (error) throw error
+
+      setNuevoResponsable('')
+      await fetchResponsables()
+      mostrarExito(`Se agregó a ${limpio} al equipo.`)
+    } catch (err: any) {
+      mostrarError('No tienes permisos o hubo un error al agregar: ' + err.message)
+    } finally {
+      setGuardandoResponsable(false)
+    }
+  }
+
+  const handleQuitarResponsable = async (item: ResponsableEquipo) => {
+    if (!esAdmin) return
+    if (responsables.length <= 1) {
+      mostrarError('Debe quedar al menos una persona activa en la lista.')
+      return
+    }
+
+    setGuardandoResponsable(true)
+    try {
+      const { error } = await supabase
+        .from('responsables_equipo')
+        .update({ activo: false })
+        .eq('id', item.id)
+
+      if (error) throw error
+
+      const restantes = responsables.filter((r) => r.id !== item.id)
+      setResponsables(restantes)
+
+      if (iniciadoPorVisita === item.nombre) {
+        setIniciadoPorVisita(restantes[0]?.nombre || '')
+      }
+      if (cobradoPorVisita === item.nombre) {
+        setCobradoPorVisita('')
+      }
+
+      mostrarExito(`Se quitó a ${item.nombre} de la lista.`)
+    } catch (err: any) {
+      mostrarError('No tienes permisos o hubo un error al quitar: ' + err.message)
+    } finally {
+      setGuardandoResponsable(false)
+    }
+  }
 
   const calcularOficinasLibres = async () => {
     const ahora = new Date()
@@ -157,7 +268,7 @@ export default function ClientesParticularesPage() {
       .from('oficinas_fisicas')
       .select('tipo_espacio')
       .eq('estado', 'Activo')
-    
+
     const { data: reservasHoy } = await supabase
       .from('uso_oficinas_particulares')
       .select('oficina_asignada, hora_inicio, hora_fin, estado_pago')
@@ -165,7 +276,7 @@ export default function ClientesParticularesPage() {
       .neq('estado_pago', 'Cancelado')
     const ocupadas = new Set<string>()
     empresasActivas?.forEach(e => ocupadas.add(e.tipo_espacio))
-    
+
     reservasHoy?.forEach(r => {
       if (r.hora_inicio && r.hora_fin) {
         const hIn = r.hora_inicio.substring(0, 5)
@@ -209,16 +320,16 @@ export default function ClientesParticularesPage() {
   const netoCalculado = estadoPago === 'Cancelado' ? 0 : Math.round(valorCalculado / 1.19)
   const ivaCalculado = estadoPago === 'Cancelado' ? 0 : valorCalculado - netoCalculado
   const comisionTarjetaCalculada = estadoPago === 'Cancelado' ? 0 : Math.max(0, valorCalculado - montoLiquidoCustom)
-  
+
   const [voucherFile, setVoucherFile] = useState<File | null>(null)
   const [voucherActualUrl, setVoucherActualUrl] = useState<string>('')
   const [uploadingVoucher, setUploadingVoucher] = useState(false)
   const [basesAceptadas, setBasesAceptadas] = useState(false)
   const [fechaAceptacion, setFechaAceptacion] = useState(hoyStr)
-  
+
   const [oficinasBloqueadas, setOficinasBloqueadas] = useState<string[]>([])
   const [detallesBloqueo, setDetallesBloqueo] = useState<Record<string, string>>({})
-  
+
   const cargarHoraActualChile = () => {
     const ahora = new Date()
     const horaActual = ahora.toLocaleTimeString('es-CL', {
@@ -256,6 +367,9 @@ export default function ClientesParticularesPage() {
 
   useEffect(() => {
     fetchClientes()
+    verificarRolAdmin()
+    fetchResponsables()
+
     const channel = supabase
       .channel('public:clientes_particulares')
       .on(
@@ -278,7 +392,7 @@ export default function ClientesParticularesPage() {
       .select('*')
       .eq('cliente_id', clienteId)
       .order('created_at', { ascending: false })
-    
+
     if (data) {
       setHistorialVisitasCliente(data)
     }
@@ -315,7 +429,7 @@ export default function ClientesParticularesPage() {
     setVoucherActualUrl('')
     setEstadoPago('Pagado')
     setFormaPago('Transferencia')
-    setIniciadoPorVisita('Damián')
+    setIniciadoPorVisita(responsables[0]?.nombre || '')
     setCobradoPorVisita('')
     setFechaIngreso(hoyStr)
     setFechaTermino(hoyStr)
@@ -409,7 +523,7 @@ export default function ClientesParticularesPage() {
       if (diffMinutos < 0) diffMinutos += 24 * 60
       const horasDecimales = diffMinutos / 60
       setHorasCalculadas(Number(horasDecimales.toFixed(2)))
-      
+
       let calculado = 3000
       if (mod === 'Por hora') {
         const prop = horasDecimales * 3000
@@ -431,22 +545,22 @@ export default function ClientesParticularesPage() {
     setOficina(visita.oficina_asignada || 'Oficina 1')
     setFechaIngreso(visita.fecha_inicio || hoyStr)
     setFechaTermino(visita.fecha_fin || hoyStr)
-    
+
     const hIn = visita.hora_inicio || '09:00'
     const hOut = visita.hora_fin || '10:00'
     setHoraIngreso(hIn)
     setHoraSalida(hOut)
-    
+
     const mod = visita.modalidad || 'Por hora'
     setModalidad(mod)
     setEstadoPago(visita.estado_pago || 'Pagado')
     setFormaPago(visita.forma_pago || 'Transferencia')
-    setIniciadoPorVisita(visita.iniciado_por || 'Damián')
+    setIniciadoPorVisita(visita.iniciado_por || responsables[0]?.nombre || '')
     setCobradoPorVisita(visita.cobrado_por || '')
     setBasesAceptadas(visita.bases_aceptadas ?? true)
     setVoucherActualUrl(visita.voucher_url || '')
     setVoucherFile(null)
-    
+
     if (visita.estado_pago === 'Cancelado') {
       setValorCalculado(0)
       setMontoLiquidoCustom(0)
@@ -477,13 +591,13 @@ export default function ClientesParticularesPage() {
       .from('oficinas_fisicas')
       .select('tipo_espacio')
       .eq('estado', 'Activo')
-    
+
     const { data: reservasCruzadas } = await supabase
       .from('uso_oficinas_particulares')
       .select('id, oficina_asignada, hora_inicio, hora_fin, estado_pago')
       .eq('fecha_inicio', fechaIngreso)
       .neq('estado_pago', 'Cancelado')
-    
+
     setReservasDelDiaModal(reservasCruzadas || [])
     const bloqueos: Record<string, string> = {}
     if (empresasActivas) {
@@ -494,11 +608,11 @@ export default function ClientesParticularesPage() {
     if (reservasCruzadas) {
       reservasCruzadas.forEach(r => {
         if (editingVisitaId && r.id === editingVisitaId) return
-        
+
         if (r.hora_inicio && r.hora_fin) {
           const rInicio = r.hora_inicio.substring(0, 5)
           const rFin = r.hora_fin.substring(0, 5)
-          
+
           let hayTraslape = false
           if (r.estado_pago === 'Pendiente') {
             hayTraslape = horaIngreso >= rInicio && horaSalida > rInicio
@@ -532,7 +646,7 @@ export default function ClientesParticularesPage() {
       mostrarError('Completa los campos obligatorios (*) incluyendo el correo')
       return
     }
-    
+
     const payload = {
       nombre_completo: nombreCompleto,
       rut: normalizarRut(rut),
@@ -544,7 +658,7 @@ export default function ClientesParticularesPage() {
       terminos_aceptados: false,
       zoho_enviado: false
     }
-    
+
     let error
     if (editingClienteId) {
       const res = await supabase.from('clientes_particulares').update(payload).eq('id', editingClienteId)
@@ -611,7 +725,7 @@ export default function ClientesParticularesPage() {
     }
     setUploadingVoucher(true)
     let finalVoucherUrl = voucherActualUrl
-    
+
     if (voucherFile) {
       const fileExt = voucherFile.name.split('.').pop()
       const fileName = `voucher_${Date.now()}_${Math.random().toString(36).substring(2)}.${fileExt}`
@@ -676,25 +790,25 @@ export default function ClientesParticularesPage() {
     const hInicioLimpia = visita.hora_inicio.substring(0, 5)
     const fechaHoraInicioStr = `${visita.fecha_inicio}T${hInicioLimpia}:00`
     const inicioReserva = new Date(fechaHoraInicioStr).getTime()
-    
+
     if (isNaN(inicioReserva)) {
       return { valido: false, texto: 'Fecha de inicio no válida' }
     }
-    
+
     const limiteCancelacion = inicioReserva - (24 * 60 * 60 * 1000)
     const ahora = new Date().getTime()
     const diffMs = limiteCancelacion - ahora
-    
+
     if (diffMs <= 0) {
-      return { 
-        valido: false, 
-        texto: 'Sin devolución (Quedan menos de 24 horas para la reserva)' 
+      return {
+        valido: false,
+        texto: 'Sin devolución (Quedan menos de 24 horas para la reserva)'
       }
     }
-    
+
     const horasRestantes = Math.floor(diffMs / (1000 * 60 * 60))
     const minutosRestantes = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60))
-    
+
     return {
       valido: true,
       texto: `Quedan ${horasRestantes}h ${minutosRestantes}m para poder cancelar con devolución`
@@ -717,7 +831,7 @@ export default function ClientesParticularesPage() {
 
   return (
     <div className="mx-auto max-w-7xl space-y-7 font-sans relative">
-      
+
       {(mensajeExito || mensajeError) && (
         <div className="fixed top-6 right-6 z-[9999] max-w-md animate-bounce-short">
           {mensajeExito && (
@@ -740,7 +854,7 @@ export default function ClientesParticularesPage() {
           )}
         </div>
       )}
-      
+
       {/* Encabezado */}
       <section className="flex justify-between items-center">
         <div>
@@ -748,7 +862,7 @@ export default function ClientesParticularesPage() {
           <p className="mt-1 text-sm text-slate-500">Registro de personas, uso de oficinas e historial de pagos</p>
         </div>
         <div className="flex gap-2">
-          <button 
+          <button
             onClick={() => {
               resetFormularioArriendo()
               setIsArriendoModalOpen(true)
@@ -757,7 +871,7 @@ export default function ClientesParticularesPage() {
           >
             <Calendar size={16} /> + Uso de oficina
           </button>
-          <button 
+          <button
             onClick={() => {
               resetFormularioCliente()
               setIsClienteModalOpen(true)
@@ -823,8 +937,8 @@ export default function ClientesParticularesPage() {
         </p>
         <div className="pt-2 relative max-w-md">
           <Search className="absolute left-3 top-2.5 text-slate-400" size={16} />
-          <input 
-            type="text" 
+          <input
+            type="text"
             placeholder="Buscar por nombre, RUT, empresa o correo"
             value={searchTerm}
             onChange={(e) => setSearchTerm(e.target.value)}
@@ -874,8 +988,8 @@ export default function ClientesParticularesPage() {
                   <td className="py-4 px-4">
                     <div className="flex flex-col gap-1 items-start">
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
-                        c.terminos_aceptados 
-                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200' 
+                        c.terminos_aceptados
+                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-200'
                           : 'bg-amber-100 text-amber-800 border border-amber-200'
                       }`}>
                         {c.terminos_aceptados ? '• Aceptado' : '• Pendiente'}
@@ -908,7 +1022,7 @@ export default function ClientesParticularesPage() {
                     </div>
                   </td>
                   <td className="py-4 px-4 text-right space-x-1.5">
-                    <button 
+                    <button
                       onClick={() => {
                         resetFormularioArriendo()
                         setClienteSeleccionadoId(c.id)
@@ -918,14 +1032,14 @@ export default function ClientesParticularesPage() {
                     >
                       + Uso de oficina
                     </button>
-                    <button 
+                    <button
                       onClick={() => handleAbrirEditarCliente(c)}
                       className="p-1.5 text-slate-600 hover:text-slate-900 border border-slate-200 rounded-lg hover:bg-slate-100 align-middle transition"
                       title="Editar cliente"
                     >
                       <Edit2 size={14} />
                     </button>
-                    <button 
+                    <button
                       onClick={() => {
                         setClienteAEliminar(c)
                         setConfirmacionTexto('')
@@ -957,16 +1071,16 @@ export default function ClientesParticularesPage() {
               Escanea el código para precargar los datos de <strong>{clienteQrSeleccionado.nombre_completo}</strong> en el formulario de Zoho.
             </p>
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex justify-center">
-              <QRCodeSVG 
-                value={`https://forms.zohopublic.com/rotaryconcordia1/form/Aceptacionterminossutrato/formperma/dEiuFyNghAj8CFZhy7d5P7knBvun9DFBkH6HX0l2Bh4?zf_lang=en&Field_3=${encodeURIComponent(clienteQrSeleccionado.rut || '')}&Field_4=${encodeURIComponent(clienteQrSeleccionado.telefono || '')}&Field_5=${encodeURIComponent(clienteQrSeleccionado.correo || '')}&Field_6=${encodeURIComponent(clienteQrSeleccionado.nombre_completo || '')}&Field_7=${encodeURIComponent(clienteQrSeleccionado.rut_empresa || '')}&Field_9=Oficina%201`} 
-                size={180} 
+              <QRCodeSVG
+                value={`https://forms.zohopublic.com/rotaryconcordia1/form/Aceptacionterminossutrato/formperma/dEiuFyNghAj8CFZhy7d5P7knBvun9DFBkH6HX0l2Bh4?zf_lang=en&Field_3=${encodeURIComponent(clienteQrSeleccionado.rut || '')}&Field_4=${encodeURIComponent(clienteQrSeleccionado.telefono || '')}&Field_5=${encodeURIComponent(clienteQrSeleccionado.correo || '')}&Field_6=${encodeURIComponent(clienteQrSeleccionado.nombre_completo || '')}&Field_7=${encodeURIComponent(clienteQrSeleccionado.rut_empresa || '')}&Field_9=Oficina%201`}
+                size={180}
               />
             </div>
             <div className="text-left bg-blue-50/60 p-3 rounded-lg text-[11px] text-slate-700 space-y-1">
               <p><strong>Cliente:</strong> {clienteQrSeleccionado.nombre_completo} ({clienteQrSeleccionado.rut})</p>
               <p><strong>Estado:</strong> <span className={clienteQrSeleccionado?.terminos_aceptados ? 'text-emerald-700 font-bold' : 'text-amber-700 font-bold'}>{clienteQrSeleccionado?.terminos_aceptados ? 'Aceptado' : 'Pendiente'}</span></p>
             </div>
-            <button 
+            <button
               onClick={() => setIsQrModalOpen(false)}
               className="w-full bg-[#181818] text-[#C5A059] font-bold py-2 rounded-lg text-xs hover:bg-black transition"
             >
@@ -991,28 +1105,28 @@ export default function ClientesParticularesPage() {
             </p>
             <form onSubmit={handleGuardarSubidaManual} className="space-y-4 text-xs">
               <div className="border border-slate-300 rounded-lg p-3 bg-slate-50">
-                <input 
-                  type="file" 
+                <input
+                  type="file"
                   accept="image/*,.pdf"
                   onChange={(e) => {
                     if (e.target.files && e.target.files[0]) {
                       setZohoFileManual(e.target.files[0])
                     }
                   }}
-                  className="w-full text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-[#C5A059] file:text-slate-950 hover:file:bg-[#b59049]" 
+                  className="w-full text-xs text-slate-600 file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-[#C5A059] file:text-slate-950 hover:file:bg-[#b59049]"
                   required
                 />
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button 
-                  type="button" 
-                  onClick={() => setIsUploadModalOpen(false)} 
+                <button
+                  type="button"
+                  onClick={() => setIsUploadModalOpen(false)}
                   className="px-4 py-2 border border-slate-300 rounded-lg font-bold text-slate-700 hover:bg-slate-50 transition"
                 >
                   Cancelar
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={uploadingZohoManual}
                   className="bg-[#C5A059] hover:bg-amber-600 disabled:opacity-50 text-slate-950 font-bold px-5 py-2 rounded-lg shadow transition"
                 >
@@ -1068,9 +1182,9 @@ export default function ClientesParticularesPage() {
                 <textarea rows={3} value={obsCliente} onChange={(e) => setObsCliente(e.target.value)} className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none" />
               </div>
               <div className="pt-2 flex justify-end gap-2">
-                <button 
-                  type="button" 
-                  onClick={() => { setIsClienteModalOpen(false); resetFormularioCliente(); }} 
+                <button
+                  type="button"
+                  onClick={() => { setIsClienteModalOpen(false); resetFormularioCliente(); }}
                   className="px-4 py-2 border border-slate-300 rounded-lg font-bold text-slate-700 hover:bg-slate-50 transition"
                 >
                   Cancelar
@@ -1105,8 +1219,8 @@ export default function ClientesParticularesPage() {
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">Confirmación *</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   placeholder="ESCRIBE ELIMINAR"
                   value={confirmacionTexto}
                   onChange={(e) => setConfirmacionTexto(e.target.value)}
@@ -1115,15 +1229,15 @@ export default function ClientesParticularesPage() {
                 />
               </div>
               <div className="pt-2 flex justify-end gap-3">
-                <button 
-                  type="button" 
-                  onClick={() => setClienteAEliminar(null)} 
+                <button
+                  type="button"
+                  onClick={() => setClienteAEliminar(null)}
                   className="px-5 py-2.5 border border-slate-300 rounded-xl font-bold text-slate-700 hover:bg-slate-50 transition text-xs"
                 >
                   Cancelar
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={confirmacionTexto.trim().toUpperCase() !== 'ELIMINAR'}
                   className="bg-[#FB7185] hover:bg-[#F43F5E] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-6 py-2.5 rounded-xl shadow transition text-xs"
                 >
@@ -1156,8 +1270,8 @@ export default function ClientesParticularesPage() {
               </div>
               <div>
                 <label className="block font-bold text-slate-700 mb-1.5">Confirmación *</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   placeholder="ESCRIBE ELIMINAR"
                   value={confirmacionVisitaTexto}
                   onChange={(e) => setConfirmacionVisitaTexto(e.target.value)}
@@ -1166,15 +1280,15 @@ export default function ClientesParticularesPage() {
                 />
               </div>
               <div className="pt-2 flex justify-end gap-3">
-                <button 
-                  type="button" 
-                  onClick={() => setVisitaAEliminar(null)} 
+                <button
+                  type="button"
+                  onClick={() => setVisitaAEliminar(null)}
                   className="px-5 py-2.5 border border-slate-300 rounded-xl font-bold text-slate-700 hover:bg-slate-50 transition text-xs"
                 >
                   Cancelar
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={confirmacionVisitaTexto.trim().toUpperCase() !== 'ELIMINAR'}
                   className="bg-[#FB7185] hover:bg-[#F43F5E] disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold px-6 py-2.5 rounded-xl shadow transition text-xs"
                 >
@@ -1198,14 +1312,14 @@ export default function ClientesParticularesPage() {
                 <X size={20} />
               </button>
             </div>
-            
+
             <form onSubmit={handleGuardarArriendo} className="p-6 space-y-5 text-xs">
               <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Cliente particular *</label>
-                  <select 
-                    value={clienteSeleccionadoId} 
-                    onChange={(e) => setClienteSeleccionadoId(e.target.value)} 
+                  <select
+                    value={clienteSeleccionadoId}
+                    onChange={(e) => setClienteSeleccionadoId(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white font-bold"
                     required
                   >
@@ -1214,7 +1328,7 @@ export default function ClientesParticularesPage() {
                     ))}
                   </select>
                 </div>
-                
+
                 <div className="flex flex-wrap justify-between items-center bg-white border border-slate-200 rounded-lg p-3 text-[11px]">
                   <div>
                     <span className="text-slate-500">Visitas registradas: </span>
@@ -1234,29 +1348,29 @@ export default function ClientesParticularesPage() {
                       {historialVisitasCliente.map((visita) => {
                         const estadoPlazo = evaluarPlazoCancelacion(visita)
                         return (
-                          <div 
-                            key={visita.id} 
+                          <div
+                            key={visita.id}
                             className={`flex flex-col sm:flex-row justify-between items-start sm:items-center bg-white px-3 py-2.5 rounded-lg border gap-2 transition ${editingVisitaId === visita.id ? 'border-[#C5A059] bg-amber-50/60 ring-1 ring-[#C5A059]' : 'border-slate-200 hover:bg-slate-50'}`}
                           >
-                            <span 
-                              onClick={() => handleSeleccionarVisitaParaEditar(visita)} 
+                            <span
+                              onClick={() => handleSeleccionarVisitaParaEditar(visita)}
                               className="cursor-pointer flex-1"
                             >
-                              📅 {visita.fecha_inicio} ({visita.hora_inicio} - {visita.hora_fin}) — <strong className="text-slate-700">{visita.oficina_asignada} [{visita.horas_calculadas}h]</strong> 
+                              📅 {visita.fecha_inicio} ({visita.hora_inicio} - {visita.hora_fin}) — <strong className="text-slate-700">{visita.oficina_asignada} [{visita.horas_calculadas}h]</strong>
                               <span className="block text-[10px] text-slate-500">Inició: {visita.iniciado_por || '—'} | Cobró: {visita.cobrado_por || 'Aún no se cobra'}</span>
                             </span>
                             <div className="flex flex-wrap items-center gap-2">
                               {estadoPlazo && (
                                 <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded text-[10px] font-bold ${
-                                  estadoPlazo.valido 
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' 
+                                  estadoPlazo.valido
+                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                                     : 'bg-rose-100 text-rose-800 border border-rose-300'
                                 }`} title={estadoPlazo.texto}>
                                   {estadoPlazo.valido ? `🟢 ${estadoPlazo.texto}` : `🔴 ${estadoPlazo.texto}`}
                                 </span>
                               )}
                               {visita.voucher_url ? (
-                                <button 
+                                <button
                                   type="button"
                                   onClick={() => handleVerVoucherSeguro(visita.voucher_url!)}
                                   className="inline-flex items-center gap-1 bg-purple-50 text-purple-700 hover:bg-purple-100 border border-purple-200 px-2 py-1 rounded text-[10px] font-bold transition"
@@ -1267,17 +1381,17 @@ export default function ClientesParticularesPage() {
                                 <span className="text-[10px] text-slate-400 italic">Sin voucher</span>
                               )}
                               <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                                visita.estado_pago === 'Pagado' 
-                                  ? 'bg-emerald-100 text-emerald-800' 
-                                  : visita.estado_pago === 'Reservado' 
-                                  ? 'bg-blue-100 text-blue-800' 
+                                visita.estado_pago === 'Pagado'
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : visita.estado_pago === 'Reservado'
+                                  ? 'bg-blue-100 text-blue-800'
                                   : visita.estado_pago === 'Cancelado'
                                   ? 'bg-rose-100 text-rose-800 line-through'
                                   : 'bg-amber-100 text-amber-800'
                               }`}>
                                 {visita.estado_pago}
                               </span>
-                              <button 
+                              <button
                                 type="button"
                                 onClick={() => {
                                   setVisitaAEliminar(visita)
@@ -1303,13 +1417,13 @@ export default function ClientesParticularesPage() {
                   </div>
                 )}
               </div>
-              
+
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Oficina *</label>
-                  <select 
-                    value={oficina} 
-                    onChange={(e) => setOficina(e.target.value)} 
+                  <select
+                    value={oficina}
+                    onChange={(e) => setOficina(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white font-medium"
                   >
                     {listaTodasOficinas.map((of) => {
@@ -1325,15 +1439,15 @@ export default function ClientesParticularesPage() {
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Modalidad</label>
-                  <select 
-                    value={modalidad} 
+                  <select
+                    value={modalidad}
                     onChange={(e) => {
                       const nuevaMod = e.target.value
                       setModalidad(nuevaMod)
                       if (estadoPago !== 'Cancelado') {
                         calcularHorasYPrecios(horaIngreso, horaSalida, nuevaMod)
                       }
-                    }} 
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white"
                   >
                     <option value="Por hora">Por hora</option>
@@ -1351,35 +1465,35 @@ export default function ClientesParticularesPage() {
                     <option value="Tarjeta de Débito/Crédito">Tarjeta de Débito/Crédito</option>
                   </select>
                 </div>
-                
+
                 {/* 📌 RESTRICCIÓN DE FECHAS: min={hoyStr} para evitar fechas pasadas */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Fecha ingreso *</label>
-                  <input 
-                    type="date" 
-                    value={fechaIngreso} 
+                  <input
+                    type="date"
+                    value={fechaIngreso}
                     min={hoyStr}
-                    onChange={(e) => setFechaIngreso(e.target.value)} 
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none" 
-                    required 
+                    onChange={(e) => setFechaIngreso(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none"
+                    required
                   />
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Fecha término *</label>
-                  <input 
-                    type="date" 
-                    value={fechaTermino} 
+                  <input
+                    type="date"
+                    value={fechaTermino}
                     min={hoyStr}
-                    onChange={(e) => setFechaTermino(e.target.value)} 
-                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none" 
-                    required 
+                    onChange={(e) => setFechaTermino(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none"
+                    required
                   />
                 </div>
 
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Estado del pago</label>
-                  <select 
-                    value={estadoPago} 
+                  <select
+                    value={estadoPago}
                     onChange={(e) => {
                       const nuevoEstado = e.target.value
                       setEstadoPago(nuevoEstado)
@@ -1389,7 +1503,7 @@ export default function ClientesParticularesPage() {
                       } else {
                         calcularHorasYPrecios(horaIngreso, horaSalida, modalidad)
                       }
-                    }} 
+                    }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white font-bold text-amber-700"
                   >
                     <option value="Pagado">Pagado</option>
@@ -1404,9 +1518,9 @@ export default function ClientesParticularesPage() {
                 <div className="relative" ref={pautaIngresoRef}>
                   <label className="block font-bold text-slate-700 mb-1">Hora de ingreso *</label>
                   <div className="relative">
-                    <input 
-                      type="time" 
-                      value={horaIngreso} 
+                    <input
+                      type="time"
+                      value={horaIngreso}
                       onClick={() => setShowPautaIngreso(true)}
                       onChange={(e) => {
                         const val = e.target.value
@@ -1414,9 +1528,9 @@ export default function ClientesParticularesPage() {
                         if (estadoPago !== 'Cancelado') {
                           calcularHorasYPrecios(val, horaSalida, modalidad)
                         }
-                      }} 
+                      }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C5A059] font-extrabold text-slate-900 bg-white cursor-pointer"
-                      required 
+                      required
                     />
                   </div>
                   {showPautaIngreso && (
@@ -1454,9 +1568,9 @@ export default function ClientesParticularesPage() {
                 <div className="relative" ref={pautaSalidaRef}>
                   <label className="block font-bold text-slate-700 mb-1">Hora de salida *</label>
                   <div className="relative">
-                    <input 
-                      type="time" 
-                      value={horaSalida} 
+                    <input
+                      type="time"
+                      value={horaSalida}
                       onClick={() => setShowPautaSalida(true)}
                       onChange={(e) => {
                         const val = e.target.value
@@ -1464,9 +1578,9 @@ export default function ClientesParticularesPage() {
                         if (estadoPago !== 'Cancelado') {
                           calcularHorasYPrecios(horaIngreso, val, modalidad)
                         }
-                      }} 
+                      }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C5A059] font-extrabold text-slate-900 bg-white cursor-pointer"
-                      required 
+                      required
                     />
                   </div>
                   {showPautaSalida && (
@@ -1521,33 +1635,100 @@ export default function ClientesParticularesPage() {
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4 bg-amber-50/50 p-4 rounded-xl border border-amber-200">
+                {esAdmin && (
+                  <div className="md:col-span-2 flex justify-between items-center">
+                    <span className="text-[11px] font-bold text-slate-600 uppercase tracking-wider">
+                      Administración de responsables
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMostrarGestionResponsables((prev) => !prev)}
+                      className="text-[11px] font-bold text-[#C5A059] hover:underline"
+                    >
+                      {mostrarGestionResponsables ? 'Cerrar gestión' : '+ Agregar / quitar personas'}
+                    </button>
+                  </div>
+                )}
+
+                {esAdmin && mostrarGestionResponsables && (
+                  <div className="md:col-span-2 bg-white border border-amber-200 rounded-lg p-3 space-y-2.5">
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Nombre de nueva persona..."
+                        value={nuevoResponsable}
+                        onChange={(e) => setNuevoResponsable(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            handleAgregarResponsable()
+                          }
+                        }}
+                        className="flex-1 px-3 py-1.5 border border-slate-300 rounded-lg text-xs focus:outline-none"
+                      />
+                      <button
+                        type="button"
+                        disabled={guardandoResponsable || !nuevoResponsable.trim()}
+                        onClick={handleAgregarResponsable}
+                        className="bg-[#C5A059] hover:bg-[#b59049] disabled:opacity-50 text-slate-950 font-bold px-3 py-1.5 rounded-lg text-xs"
+                      >
+                        {guardandoResponsable ? 'Guardando...' : 'Agregar'}
+                      </button>
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      {responsables.map((persona) => (
+                        <span
+                          key={persona.id}
+                          className="inline-flex items-center gap-1.5 bg-slate-100 text-slate-800 px-2.5 py-1 rounded-full text-[11px] font-semibold"
+                        >
+                          {persona.nombre}
+                          <button
+                            type="button"
+                            disabled={guardandoResponsable}
+                            onClick={() => handleQuitarResponsable(persona)}
+                            className="text-rose-600 hover:text-rose-800 font-bold"
+                            title={`Quitar a ${persona.nombre}`}
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Iniciado / Reservado por *</label>
-                  <select 
-                    value={iniciadoPorVisita} 
-                    onChange={(e) => setIniciadoPorVisita(e.target.value)} 
+                  <select
+                    value={iniciadoPorVisita}
+                    onChange={(e) => setIniciadoPorVisita(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white font-bold text-slate-800"
                     required
                   >
-                    <option value="Damián">Damián</option>
-                    <option value="Joaquín">Joaquín</option>
-                    <option value="Constanza">Constanza</option>
-                    <option value="Jorge">Jorge</option>
+                    {iniciadoPorVisita && !responsables.some((r) => r.nombre === iniciadoPorVisita) && (
+                      <option value={iniciadoPorVisita}>{iniciadoPorVisita} (Histórico)</option>
+                    )}
+                    {responsables.map((persona) => (
+                      <option key={persona.id} value={persona.nombre}>{persona.nombre}</option>
+                    ))}
                   </select>
                   <span className="text-[10px] text-slate-500 mt-0.5 block">Quién tomó la reserva o inició la visita.</span>
                 </div>
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Cobrado / Gestionado por</label>
-                  <select 
-                    value={cobradoPorVisita} 
-                    onChange={(e) => setCobradoPorVisita(e.target.value)} 
+                  <select
+                    value={cobradoPorVisita}
+                    onChange={(e) => setCobradoPorVisita(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white font-bold text-[#C5A059]"
                   >
                     <option value="">-- Sin cobrar / Pendiente (Aún no cierra) --</option>
-                    <option value="Damián">Damián</option>
-                    <option value="Joaquín">Joaquín</option>
-                    <option value="Constanza">Constanza</option>
-                    <option value="Jorge">Jorge</option>
+                    {cobradoPorVisita && !responsables.some((r) => r.nombre === cobradoPorVisita) && (
+                      <option value={cobradoPorVisita}>{cobradoPorVisita} (Histórico)</option>
+                    )}
+                    {responsables.map((persona) => (
+                      <option key={persona.id} value={persona.nombre}>{persona.nombre}</option>
+                    ))}
                   </select>
                   <span className="text-[10px] text-slate-500 mt-0.5 block">Quién recibió el pago o cerró el comprobante.</span>
                 </div>
@@ -1599,15 +1780,15 @@ export default function ClientesParticularesPage() {
                 )}
                 <div className="flex items-center gap-2 border border-slate-300 rounded-lg p-2 bg-white">
                   <Upload size={16} className="text-slate-400 shrink-0" />
-                  <input 
-                    type="file" 
+                  <input
+                    type="file"
                     accept="image/*,.pdf"
                     onChange={(e) => {
                       if (e.target.files && e.target.files[0]) {
                         setVoucherFile(e.target.files[0])
                       }
                     }}
-                    className="w-full text-xs text-slate-500 file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-[#C5A059] file:text-slate-950 hover:file:bg-[#b59049]" 
+                    className="w-full text-xs text-slate-500 file:mr-4 file:py-1 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-bold file:bg-[#C5A059] file:text-slate-950 hover:file:bg-[#b59049]"
                   />
                 </div>
               </div>
@@ -1626,12 +1807,12 @@ export default function ClientesParticularesPage() {
                 {basesAceptadas && (
                   <div className="pt-1">
                     <label className="block font-bold text-slate-700 mb-1">Fecha de aceptación</label>
-                    <input 
-                      type="date" 
-                      value={fechaAceptacion} 
+                    <input
+                      type="date"
+                      value={fechaAceptacion}
                       min={hoyStr}
-                      onChange={(e) => setFechaAceptacion(e.target.value)} 
-                      className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:outline-none" 
+                      onChange={(e) => setFechaAceptacion(e.target.value)}
+                      className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:outline-none"
                     />
                   </div>
                 )}
