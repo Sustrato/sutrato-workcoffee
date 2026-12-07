@@ -375,12 +375,13 @@ export default function ClientesParticularesPage() {
     calcularOficinasLibres()
   }
 
+  // WebSocket (Supabase Realtime) para clientes_particulares
   useEffect(() => {
     fetchClientes()
     verificarRolAdmin()
     fetchResponsables()
 
-    const channel = supabase
+    const channelClientes = supabase
       .channel('public:clientes_particulares')
       .on(
         'postgres_changes',
@@ -389,9 +390,12 @@ export default function ClientesParticularesPage() {
           fetchClientes()
         }
       )
-      .subscribe()
+      .subscribe((status) => {
+        console.log('Estado canal clientes_particulares:', status)
+      })
+
     return () => {
-      supabase.removeChannel(channel)
+      supabase.removeChannel(channelClientes)
     }
   }, [])
 
@@ -668,6 +672,47 @@ export default function ClientesParticularesPage() {
     }
   }, [isArriendoModalOpen, fechaIngreso, fechaTermino, horaIngreso, horaSalida])
 
+  // Referencia estable para no recrear el canal WebSocket en cada cambio de hora/edición
+  const verificarDisponibilidadRef = useRef(verificarDisponibilidad)
+  verificarDisponibilidadRef.current = verificarDisponibilidad
+
+  const isArriendoModalOpenRef = useRef(isArriendoModalOpen)
+  isArriendoModalOpenRef.current = isArriendoModalOpen
+
+  const clienteSeleccionadoIdRef = useRef(clienteSeleccionadoId)
+  clienteSeleccionadoIdRef.current = clienteSeleccionadoId
+
+  // WebSocket (Supabase Realtime) para uso_oficinas_particulares:
+  // actualiza oficinas libres, historial y disponibilidad en vivo sin refrescar la página
+  useEffect(() => {
+    const channelVisitas = supabase
+      .channel('public:uso_oficinas_particulares')
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'uso_oficinas_particulares' },
+        (payload) => {
+          calcularOficinasLibres()
+
+          const registro = (payload.new || payload.old) as { cliente_id?: string } | null
+          const idAfectado = registro?.cliente_id || clienteSeleccionadoIdRef.current
+          if (idAfectado) {
+            fetchHistorialVisitas(idAfectado)
+          }
+
+          if (isArriendoModalOpenRef.current) {
+            verificarDisponibilidadRef.current()
+          }
+        }
+      )
+      .subscribe((status) => {
+        console.log('Estado canal uso_oficinas_particulares:', status)
+      })
+
+    return () => {
+      supabase.removeChannel(channelVisitas)
+    }
+  }, [])
+
   const handleGuardarCliente = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!nombreCompleto || !rut || !telefono || !correo) {
@@ -738,6 +783,7 @@ export default function ClientesParticularesPage() {
       setVisitaAEliminar(null)
       setConfirmacionVisitaTexto('')
       fetchHistorialVisitas(clienteSeleccionadoId)
+      calcularOficinasLibres()
     }
   }
 
