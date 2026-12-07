@@ -108,8 +108,8 @@ export default function ClientesParticularesPage() {
   const [rutEmpresa, setRutEmpresa] = useState('')
   const [obsCliente, setObsCliente] = useState('')
 
-  // 📌 Fecha actual mínima permitida (hoy en adelante)
-  const hoyStr = new Date().toISOString().split('T')[0]
+  // Fecha actual en formato local YYYY-MM-DD (Chile)
+  const hoyStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
 
   const [clienteSeleccionadoId, setClienteSeleccionadoId] = useState('')
   const [oficina, setOficina] = useState('Oficina 1')
@@ -167,7 +167,7 @@ export default function ClientesParticularesPage() {
     const { data, error } = await supabase
       .from('user_roles')
       .select('role')
-      .eq('user_id', user.id) // Si la columna del usuario se llama 'id', cámbiala a .eq('id', user.id)
+      .eq('user_id', user.id)
       .maybeSingle()
 
     if (error) {
@@ -271,13 +271,23 @@ export default function ClientesParticularesPage() {
 
     const { data: reservasHoy } = await supabase
       .from('uso_oficinas_particulares')
-      .select('oficina_asignada, hora_inicio, hora_fin, estado_pago')
-      .eq('fecha_inicio', hoyStr)
+      .select('oficina_asignada, fecha_inicio, fecha_fin, hora_inicio, hora_fin, modalidad, estado_pago')
+      .lte('fecha_inicio', hoyStr)
       .neq('estado_pago', 'Cancelado')
+
     const ocupadas = new Set<string>()
     empresasActivas?.forEach(e => ocupadas.add(e.tipo_espacio))
 
     reservasHoy?.forEach(r => {
+      const fInicio = r.fecha_inicio?.split('T')[0]
+      const fFin = (r.fecha_fin || r.fecha_inicio)?.split('T')[0]
+      if (!fInicio || !fFin || hoyStr < fInicio || hoyStr > fFin) return
+
+      if (r.modalidad === 'Por día' || r.modalidad === 'Por semana' || r.modalidad === 'Mensual') {
+        ocupadas.add(r.oficina_asignada)
+        return
+      }
+
       if (r.hora_inicio && r.hora_fin) {
         const hIn = r.hora_inicio.substring(0, 5)
         const hOut = r.hora_fin.substring(0, 5)
@@ -544,7 +554,7 @@ export default function ClientesParticularesPage() {
     setEditingVisitaId(visita.id)
     setOficina(visita.oficina_asignada || 'Oficina 1')
     setFechaIngreso(visita.fecha_inicio || hoyStr)
-    setFechaTermino(visita.fecha_fin || hoyStr)
+    setFechaTermino(visita.fecha_fin || visita.fecha_inicio || hoyStr)
 
     const hIn = visita.hora_inicio || '09:00'
     const hOut = visita.hora_fin || '10:00'
@@ -553,17 +563,22 @@ export default function ClientesParticularesPage() {
 
     const mod = visita.modalidad || 'Por hora'
     setModalidad(mod)
+    setHorasCalculadas(Number(visita.horas_calculadas) || 1)
     setEstadoPago(visita.estado_pago || 'Pagado')
     setFormaPago(visita.forma_pago || 'Transferencia')
     setIniciadoPorVisita(visita.iniciado_por || responsables[0]?.nombre || '')
     setCobradoPorVisita(visita.cobrado_por || '')
     setBasesAceptadas(visita.bases_aceptadas ?? true)
+    setFechaAceptacion(visita.fecha_aceptacion_bases || visita.fecha_inicio || hoyStr)
     setVoucherActualUrl(visita.voucher_url || '')
     setVoucherFile(null)
 
     if (visita.estado_pago === 'Cancelado') {
       setValorCalculado(0)
       setMontoLiquidoCustom(0)
+    } else if (visita.monto_total !== undefined && visita.monto_total !== null && Number(visita.monto_total) > 0) {
+      setValorCalculado(Number(visita.monto_total))
+      setMontoLiquidoCustom(Number(visita.monto_liquido ?? visita.monto_total))
     } else {
       calcularHorasYPrecios(hIn, hOut, mod)
     }
@@ -594,37 +609,50 @@ export default function ClientesParticularesPage() {
 
     const { data: reservasCruzadas } = await supabase
       .from('uso_oficinas_particulares')
-      .select('id, oficina_asignada, hora_inicio, hora_fin, estado_pago')
-      .eq('fecha_inicio', fechaIngreso)
+      .select('id, oficina_asignada, fecha_inicio, fecha_fin, hora_inicio, hora_fin, modalidad, estado_pago')
+      .lte('fecha_inicio', fechaTermino || fechaIngreso)
       .neq('estado_pago', 'Cancelado')
 
-    setReservasDelDiaModal(reservasCruzadas || [])
+    const reservasEnRango = (reservasCruzadas || []).filter((r) => {
+      const fInicio = r.fecha_inicio?.split('T')[0]
+      const fFin = (r.fecha_fin || r.fecha_inicio)?.split('T')[0]
+      if (!fInicio || !fFin) return false
+      return fechaIngreso <= fFin && (fechaTermino || fechaIngreso) >= fInicio
+    })
+
+    setReservasDelDiaModal(reservasEnRango)
     const bloqueos: Record<string, string> = {}
     if (empresasActivas) {
       empresasActivas.forEach(e => {
         bloqueos[e.tipo_espacio] = 'Ocupada por contrato mensual'
       })
     }
-    if (reservasCruzadas) {
-      reservasCruzadas.forEach(r => {
-        if (editingVisitaId && r.id === editingVisitaId) return
+    reservasEnRango.forEach(r => {
+      if (editingVisitaId && r.id === editingVisitaId) return
 
-        if (r.hora_inicio && r.hora_fin) {
-          const rInicio = r.hora_inicio.substring(0, 5)
-          const rFin = r.hora_fin.substring(0, 5)
+      const fInicio = r.fecha_inicio?.split('T')[0]
+      const fFin = (r.fecha_fin || r.fecha_inicio)?.split('T')[0]
 
-          let hayTraslape = false
-          if (r.estado_pago === 'Pendiente') {
-            hayTraslape = horaIngreso >= rInicio && horaSalida > rInicio
-          } else {
-            hayTraslape = horaIngreso < rFin && horaSalida > rInicio
-          }
-          if (hayTraslape) {
-            bloqueos[r.oficina_asignada] = `Ocupada (${rInicio} - ${rFin} hrs / ${r.estado_pago})`
-          }
+      if (r.modalidad === 'Por día' || r.modalidad === 'Por semana' || r.modalidad === 'Mensual') {
+        bloqueos[r.oficina_asignada] = `Reservada ${r.modalidad} (${fInicio} → ${fFin} / ${r.estado_pago})`
+        return
+      }
+
+      if (r.hora_inicio && r.hora_fin) {
+        const rInicio = r.hora_inicio.substring(0, 5)
+        const rFin = r.hora_fin.substring(0, 5)
+
+        let hayTraslape = false
+        if (r.estado_pago === 'Pendiente') {
+          hayTraslape = horaIngreso >= rInicio && horaSalida > rInicio
+        } else {
+          hayTraslape = horaIngreso < rFin && horaSalida > rInicio
         }
-      })
-    }
+        if (hayTraslape) {
+          bloqueos[r.oficina_asignada] = `Ocupada (${rInicio} - ${rFin} hrs / ${r.estado_pago})`
+        }
+      }
+    })
     const listaBloqueadas = Object.keys(bloqueos)
     setDetallesBloqueo(bloqueos)
     setOficinasBloqueadas(listaBloqueadas)
@@ -638,7 +666,7 @@ export default function ClientesParticularesPage() {
     if (isArriendoModalOpen && horaIngreso && horaSalida) {
       verificarDisponibilidad()
     }
-  }, [isArriendoModalOpen, fechaIngreso, horaIngreso, horaSalida])
+  }, [isArriendoModalOpen, fechaIngreso, fechaTermino, horaIngreso, horaSalida])
 
   const handleGuardarCliente = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -777,10 +805,11 @@ export default function ClientesParticularesPage() {
     if (error) {
       mostrarError('Error guardando el arriendo: ' + error.message)
     } else {
-      mostrarExito(editingVisitaId ? '¡Visita actualizada con éxito!' : '¡Nueva visita y pago registrado con éxito!')
+      mostrarExito(editingVisitaId ? '¡Visita actualizada y cerrada con éxito!' : '¡Nueva visita y pago registrado con éxito!')
       setIsArriendoModalOpen(false)
       resetFormularioArriendo()
       fetchHistorialVisitas(clienteSeleccionadoId)
+      calcularOficinasLibres()
     }
   }
 
@@ -1342,7 +1371,7 @@ export default function ClientesParticularesPage() {
                 {historialVisitasCliente.length > 0 && (
                   <div className="space-y-1">
                     <p className="font-bold text-slate-600 text-[10px] uppercase tracking-wider">
-                      Historial de visitas (Haz clic en una para editarla):
+                      Historial de visitas (Haz clic en una para editarla o cerrarla):
                     </p>
                     <div className="max-h-40 overflow-y-auto space-y-2 pr-1">
                       {historialVisitasCliente.map((visita) => {
@@ -1356,7 +1385,7 @@ export default function ClientesParticularesPage() {
                               onClick={() => handleSeleccionarVisitaParaEditar(visita)}
                               className="cursor-pointer flex-1"
                             >
-                              📅 {visita.fecha_inicio} ({visita.hora_inicio} - {visita.hora_fin}) — <strong className="text-slate-700">{visita.oficina_asignada} [{visita.horas_calculadas}h]</strong>
+                              📅 {visita.fecha_inicio}{visita.fecha_fin && visita.fecha_fin !== visita.fecha_inicio ? ` → ${visita.fecha_fin}` : ''} ({visita.modalidad === 'Por día' ? 'Por día' : `${visita.hora_inicio} - ${visita.hora_fin}`}) — <strong className="text-slate-700">{visita.oficina_asignada} [{visita.horas_calculadas}h]</strong>
                               <span className="block text-[10px] text-slate-500">Inició: {visita.iniciado_por || '—'} | Cobró: {visita.cobrado_por || 'Aún no se cobra'}</span>
                             </span>
                             <div className="flex flex-wrap items-center gap-2">
@@ -1410,7 +1439,7 @@ export default function ClientesParticularesPage() {
                 )}
                 {editingVisitaId && (
                   <div className="flex justify-between items-center bg-amber-100/70 border border-amber-300 p-2 rounded-lg text-[11px] text-amber-900">
-                    <span>✏️ Estás editando una visita seleccionada del historial.</span>
+                    <span>✏️ Estás editando/cerrando una visita del historial (puedes cambiar a Pagado y actualizar aunque sea de otro día).</span>
                     <button type="button" onClick={() => resetFormularioArriendo()} className="underline font-bold hover:text-amber-950">
                       Cancelar edición / Crear nueva
                     </button>
@@ -1466,13 +1495,13 @@ export default function ClientesParticularesPage() {
                   </select>
                 </div>
 
-                {/* 📌 RESTRICCIÓN DE FECHAS: min={hoyStr} para evitar fechas pasadas */}
+                {/* En creación pide min={hoyStr}; al editar/cerrar permite fechas anteriores */}
                 <div>
                   <label className="block font-bold text-slate-700 mb-1">Fecha ingreso *</label>
                   <input
                     type="date"
                     value={fechaIngreso}
-                    min={hoyStr}
+                    min={editingVisitaId ? undefined : hoyStr}
                     onChange={(e) => setFechaIngreso(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none"
                     required
@@ -1483,7 +1512,7 @@ export default function ClientesParticularesPage() {
                   <input
                     type="date"
                     value={fechaTermino}
-                    min={hoyStr}
+                    min={editingVisitaId ? fechaIngreso : hoyStr}
                     onChange={(e) => setFechaTermino(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none"
                     required
@@ -1500,7 +1529,7 @@ export default function ClientesParticularesPage() {
                       if (nuevoEstado === 'Cancelado') {
                         setValorCalculado(0)
                         setMontoLiquidoCustom(0)
-                      } else {
+                      } else if (!editingVisitaId) {
                         calcularHorasYPrecios(horaIngreso, horaSalida, modalidad)
                       }
                     }}
@@ -1525,7 +1554,7 @@ export default function ClientesParticularesPage() {
                       onChange={(e) => {
                         const val = e.target.value
                         setHoraIngreso(val)
-                        if (estadoPago !== 'Cancelado') {
+                        if (estadoPago !== 'Cancelado' && !editingVisitaId) {
                           calcularHorasYPrecios(val, horaSalida, modalidad)
                         }
                       }}
@@ -1575,7 +1604,7 @@ export default function ClientesParticularesPage() {
                       onChange={(e) => {
                         const val = e.target.value
                         setHoraSalida(val)
-                        if (estadoPago !== 'Cancelado') {
+                        if (estadoPago !== 'Cancelado' && !editingVisitaId) {
                           calcularHorasYPrecios(horaIngreso, val, modalidad)
                         }
                       }}
@@ -1810,7 +1839,7 @@ export default function ClientesParticularesPage() {
                     <input
                       type="date"
                       value={fechaAceptacion}
-                      min={hoyStr}
+                      min={editingVisitaId ? undefined : hoyStr}
                       onChange={(e) => setFechaAceptacion(e.target.value)}
                       className="px-3 py-1.5 border border-slate-300 rounded-lg bg-white focus:outline-none"
                     />
