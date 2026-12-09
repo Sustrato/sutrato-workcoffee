@@ -354,15 +354,8 @@ export default function MainLayout() {
                     currentModule === 'cafeteria' ? 'bg-white shadow-sm text-orange-800 font-bold' : 'text-slate-700 hover:text-slate-900'
                   }`}
                 >
-                  Cafetería (Fudo)
-                </button>
-                <button 
-                  type="button"
-                  onClick={() => handleModuleSwitch('catering')}
-                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
-                    currentModule === 'catering' ? 'bg-white shadow-sm text-orange-900 font-semibold' : 'text-slate-700 hover:text-slate-900'
-                  }`}
-                >
+              
+                
                   Catering
                 </button>
                 <button 
