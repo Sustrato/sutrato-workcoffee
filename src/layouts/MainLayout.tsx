@@ -24,7 +24,8 @@ import {
   Briefcase,
   UserCheck,
   GraduationCap,
-  LogOut
+  LogOut,
+  UtensilsCrossed
 } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useNavigate, useLocation } from 'react-router-dom'
@@ -59,7 +60,7 @@ const navigationOficinasFisicasLimitada = [
   { label: 'Calendario de oficinas', to: '/oficinas-fisicas/calendario', icon: CalendarIcon },
 ]
 
-// 3. Navegación del módulo de Coffee & Catering
+// 3. Navegación del módulo de Coffee & Catering / Fudo Cafetería
 const navigationCatering = [
   { label: 'Resumen general', to: '/catering/dashboard', icon: LayoutDashboard, end: true },
   { label: 'Clientes', to: '/catering/clientes', icon: Users },
@@ -68,6 +69,13 @@ const navigationCatering = [
   { label: 'Calendario', to: '/catering/calendario', icon: CalendarIcon },
   { label: 'Pagos y cobranzas', to: '/catering/pagos', icon: CreditCard },
   { label: 'Reportes', to: '/catering/reportes', icon: BarChart3 },
+]
+
+// NUEVO: Navegación específica para el módulo estilo Fudo de Comandas
+const navigationCafeteria = [
+  { label: 'Salón y Zonas', to: '/cafeteria', icon: UtensilsCrossed, end: true },
+  { label: 'Productos / Carta', to: '/cafeteria/productos', icon: Store },
+  { label: 'Historial de Ventas', to: '/cafeteria/ventas', icon: BarChart3 },
 ]
 
 // 4. Navegación del módulo de Finanzas
@@ -104,6 +112,7 @@ export default function MainLayout() {
   const [userEmail, setUserEmail] = useState<string>('')
   const [isOfFisicaOnly, setIsOfFisicaOnly] = useState<boolean>(false)
   const [isRRHHOnly, setIsRRHHOnly] = useState<boolean>(false)
+  const [isCafeteriaOnly, setIsCafeteriaOnly] = useState<boolean>(false) // NUEVO: Estado para rol de cafetería
   const [isRoleResolved, setIsRoleResolved] = useState(false)
   
   const alertCount = notificationFeed.alerts.length
@@ -121,7 +130,9 @@ export default function MainLayout() {
         
         const hasOfFisica = roleData?.some((r) => r.role === 'OfFisica')
         const hasRRHH = roleData?.some((r) => r.role === 'rrhh')
+        const hasCafeteria = roleData?.some((r) => r.role === 'cafeteria') // Detecta rol cafeteria
         const isGenericOffice = email.toLowerCase() === 'oficinassutrato@zohomail.com'
+        
         if (hasOfFisica || isGenericOffice) {
           setIsOfFisicaOnly(true)
           const rutasPermitidas = ['/oficinas-fisicas/particulares', '/oficinas-fisicas/calendario']
@@ -132,6 +143,11 @@ export default function MainLayout() {
           setIsRRHHOnly(true)
           if (!location.pathname.startsWith('/rrhh')) {
             navigate('/rrhh/resumen', { replace: true })
+          }
+        } else if (hasCafeteria || email.toLowerCase() === 'cafeteria@sutrato.com') { // Validación opcional por correo o rol
+          setIsCafeteriaOnly(true)
+          if (!location.pathname.startsWith('/cafeteria')) {
+            navigate('/cafeteria', { replace: true })
           }
         }
       }
@@ -145,9 +161,11 @@ export default function MainLayout() {
       ? 'fisicas' 
       : location.pathname.startsWith('/catering')
         ? 'catering'
-        : location.pathname.startsWith('/rrhh')
-          ? 'rrhh'
-          : 'oficinas'
+        : location.pathname.startsWith('/cafeteria')
+          ? 'cafeteria'
+          : location.pathname.startsWith('/rrhh')
+            ? 'rrhh'
+            : 'oficinas'
 
   const loadNotifications = useCallback(async () => {
     setIsLoadingNotifications(true)
@@ -162,7 +180,7 @@ export default function MainLayout() {
   }, [])
 
   useEffect(() => {
-    if (!isRoleResolved || isRRHHOnly) return
+    if (!isRoleResolved || isRRHHOnly || isCafeteriaOnly) return
     const requestId = window.setTimeout(() => void loadNotifications(), 0)
     window.addEventListener(PAYMENTS_UPDATED_EVENT, loadNotifications)
     window.addEventListener(EMPRESAS_UPDATED_EVENT, loadNotifications)
@@ -171,7 +189,7 @@ export default function MainLayout() {
       window.removeEventListener(PAYMENTS_UPDATED_EVENT, loadNotifications)
       window.removeEventListener(EMPRESAS_UPDATED_EVENT, loadNotifications)
     }
-  }, [loadNotifications, isRoleResolved, isRRHHOnly])
+  }, [loadNotifications, isRoleResolved, isRRHHOnly, isCafeteriaOnly])
 
   useEffect(() => {
     if (!isNotificationsOpen) return
@@ -198,17 +216,19 @@ export default function MainLayout() {
 
   function openNotification() {
     setIsNotificationsOpen(false)
-    navigate(isOfFisicaOnly ? '/oficinas-fisicas/particulares' : isRRHHOnly ? '/rrhh/resumen' : '/documentos')
+    navigate(isOfFisicaOnly ? '/oficinas-fisicas/particulares' : isRRHHOnly ? '/rrhh/resumen' : isCafeteriaOnly ? '/cafeteria' : '/documentos')
   }
 
-  const handleModuleSwitch = (module: 'oficinas' | 'fisicas' | 'catering' | 'finanzas' | 'rrhh') => {
-    if (isOfFisicaOnly || isRRHHOnly) return
+  const handleModuleSwitch = (module: 'oficinas' | 'fisicas' | 'catering' | 'cafeteria' | 'finanzas' | 'rrhh') => {
+    if (isOfFisicaOnly || isRRHHOnly || isCafeteriaOnly) return
     if (module === 'oficinas') {
       navigate('/dashboard')
     } else if (module === 'fisicas') {
       navigate('/oficinas-fisicas/resumen')
     } else if (module === 'catering') {
       navigate('/catering/dashboard')
+    } else if (module === 'cafeteria') {
+      navigate('/cafeteria')
     } else if (module === 'finanzas') {
       navigate('/finanzas/panel-general')
     } else {
@@ -216,7 +236,6 @@ export default function MainLayout() {
     }
   }
 
-  // 📌 Función para cerrar sesión
   const handleLogout = async () => {
     await supabase.auth.signOut()
     navigate('/login', { replace: true })
@@ -226,15 +245,19 @@ export default function MainLayout() {
     ? navigationOficinasFisicasLimitada
     : isRRHHOnly
       ? navigationRRHH
-      : currentModule === 'oficinas' 
-        ? navigationOficinas 
-        : currentModule === 'fisicas' 
-          ? navigationOficinasFisicas 
-          : currentModule === 'catering'
-            ? navigationCatering
-            : currentModule === 'rrhh'
-              ? navigationRRHH
-              : navigationFinanzas
+      : isCafeteriaOnly
+        ? navigationCafeteria
+        : currentModule === 'oficinas' 
+          ? navigationOficinas 
+          : currentModule === 'fisicas' 
+            ? navigationOficinasFisicas 
+            : currentModule === 'catering'
+              ? navigationCatering
+              : currentModule === 'cafeteria'
+                ? navigationCafeteria
+                : currentModule === 'rrhh'
+                  ? navigationRRHH
+                  : navigationFinanzas
 
   const userInitials = userEmail ? userEmail.substring(0, 2).toUpperCase() : 'US'
 
@@ -254,15 +277,19 @@ export default function MainLayout() {
             <p className="text-xs text-slate-400">
               {isRRHHOnly
                 ? 'Recursos Humanos'
-                : currentModule === 'oficinas' 
-                  ? 'Gestor Administrativo' 
-                  : currentModule === 'fisicas' 
-                    ? 'Oficinas Físicas' 
-                    : currentModule === 'catering'
-                      ? 'Coffee & Catering'
-                      : currentModule === 'rrhh'
-                        ? 'Recursos Humanos'
-                        : 'Control financiero'}
+                : isCafeteriaOnly
+                  ? 'Cafetería y Comandas'
+                  : currentModule === 'oficinas' 
+                    ? 'Gestor Administrativo' 
+                    : currentModule === 'fisicas' 
+                      ? 'Oficinas Físicas' 
+                      : currentModule === 'catering'
+                        ? 'Coffee & Catering'
+                        : currentModule === 'cafeteria'
+                          ? 'Cafetería y Comandas'
+                          : currentModule === 'rrhh'
+                            ? 'Recursos Humanos'
+                            : 'Control financiero'}
             </p>
           </div>
         </div>
@@ -287,9 +314,9 @@ export default function MainLayout() {
           })}
         </nav>
         <div className="m-4 rounded-2xl border border-[#333333] bg-[#1f1f1f] p-4 shadow-inner">
-          <p className="text-xs font-bold text-slate-200">PROTOTIPO</p>
+          <p className="text-xs font-bold text-slate-200">MÓDULO FUDO</p>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-            Módulos integrados y sincronizados con base de datos.
+            Control de mesas, salón y comandas en tiempo real.
           </p>
         </div>
       </aside>
@@ -300,7 +327,7 @@ export default function MainLayout() {
         <header className="app-navbar sticky top-0 z-30 flex h-20 items-center justify-between gap-4 border-b border-amber-900/15 bg-[#F0E6D2]/95 px-4 backdrop-blur sm:px-8 print:hidden shadow-sm">
           
           <div className="flex items-center gap-4">
-            {!isOfFisicaOnly && !isRRHHOnly && (
+            {!isOfFisicaOnly && !isRRHHOnly && !isCafeteriaOnly && (
               <div className="flex bg-amber-900/10 p-1 rounded-xl border border-amber-900/15 overflow-x-auto">
                 <button 
                   type="button"
@@ -319,6 +346,15 @@ export default function MainLayout() {
                   }`}
                 >
                   Oficinas Físicas
+                </button>
+                <button 
+                  type="button"
+                  onClick={() => handleModuleSwitch('cafeteria')}
+                  className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-all shrink-0 ${
+                    currentModule === 'cafeteria' ? 'bg-white shadow-sm text-orange-800 font-bold' : 'text-slate-700 hover:text-slate-900'
+                  }`}
+                >
+                  Cafetería (Fudo)
                 </button>
                 <button 
                   type="button"
@@ -350,7 +386,7 @@ export default function MainLayout() {
               </div>
             )}
             
-            {!isRRHHOnly && (
+            {!isRRHHOnly && !isCafeteriaOnly && (
             <div ref={notificationsRef} className="relative">
               <button
                 type="button"
@@ -419,11 +455,19 @@ export default function MainLayout() {
               </div>
               <div className="hidden sm:block">
                 <p className="text-sm font-semibold leading-5 text-slate-900">{userEmail || 'gerencia@sutrato.com'}</p>
-                <p className="text-xs leading-4 text-slate-600">{isOfFisicaOnly ? 'Oficina Física' : isRRHHOnly ? 'Recursos Humanos' : 'Usuario activo'}</p>
+                <p className="text-xs leading-4 text-slate-600">
+                  {isOfFisicaOnly 
+                    ? 'Oficina Física' 
+                    : isRRHHOnly 
+                      ? 'Recursos Humanos' 
+                      : isCafeteriaOnly 
+                        ? 'Cafetería' 
+                        : 'Administrador'}
+                </p>
               </div>
             </div>
 
-            {/* 📌 Botón de Cerrar Sesión */}
+            {/* Botón de Cerrar Sesión */}
             <button
               onClick={handleLogout}
               title="Cerrar sesión"

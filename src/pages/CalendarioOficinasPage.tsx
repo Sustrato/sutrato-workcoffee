@@ -82,6 +82,15 @@ export default function CalendarioOficinasPage() {
         })
       }
 
+      listaEventos.sort((a, b) => {
+        const horaA = a.horaInicio || '99:99'
+        const horaB = b.horaInicio || '99:99'
+        if (horaA !== horaB) {
+          return horaA.localeCompare(horaB)
+        }
+        return (a.oficina || '').localeCompare(b.oficina || '', 'es', { numeric: true })
+      })
+
       setEventos(listaEventos)
     } catch (error: any) {
       console.error('Error general al cargar reservas:', error.message)

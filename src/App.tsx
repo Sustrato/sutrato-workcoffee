@@ -28,11 +28,6 @@ import CateringPagosPage from './pages/CateringPagosPage'
 import CateringCalculadoraPage from './pages/CateringCalculadoraPage'
 import CateringCalendarioPage from './pages/CateringCalendarioPage'
 
-// Páginas del Módulo Fudo Cafetería (NUEVO)
-import CafeteriaDashboardPage from './pages/cafeteria/CafeteriaDashboardPage'
-import CafeteriaProductosPage from './pages/cafeteria/CafeteriaProductosPage'
-import CafeteriaVentasPage from './pages/cafeteria/CafeteriaVentasPage'
-
 // Páginas del Módulo de Finanzas
 import PanelGeneralFinanzas from './pages/PanelGeneralFinanzas'
 import VentasDiarias from './pages/VentasDiarias'
@@ -73,11 +68,8 @@ function App() {
           .select('role')
           .eq('user_id', session.user.id)
 
-        // Verificamos si tiene el rol de cafetería, OfFisica o rrhh
         const roles = data?.map(r => r.role) || []
-        if (roles.includes('cafeteria')) {
-          setUserRole('cafeteria')
-        } else if (roles.includes('OfFisica')) {
+        if (roles.includes('OfFisica')) {
           setUserRole('OfFisica')
         } else if (roles.includes('rrhh')) {
           setUserRole('rrhh')
@@ -97,9 +89,7 @@ function App() {
           .eq('user_id', session.user.id)
 
         const roles = data?.map(r => r.role) || []
-        if (roles.includes('cafeteria')) {
-          setUserRole('cafeteria')
-        } else if (roles.includes('OfFisica')) {
+        if (roles.includes('OfFisica')) {
           setUserRole('OfFisica')
         } else if (roles.includes('rrhh')) {
           setUserRole('rrhh')
@@ -154,25 +144,9 @@ function App() {
                 <Route path="/catering/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/finanzas/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/rrhh/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/cafeteria/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
 
                 <Route path="/oficinas-fisicas/particulares" element={<ClientesParticularesPage />} />
                 <Route path="/oficinas-fisicas/calendario" element={<CalendarioOficinasPage />} />
-              </>
-            ) : userRole === 'cafeteria' ? (
-              <>
-                {/* Redirecciones para el rol exclusivo de Cafetería */}
-                <Route path="/dashboard" element={<Navigate to="/cafeteria" replace />} />
-                <Route path="/documentos" element={<Navigate to="/cafeteria" replace />} />
-                <Route path="/oficinas-fisicas/*" element={<Navigate to="/cafeteria" replace />} />
-                <Route path="/catering/*" element={<Navigate to="/cafeteria" replace />} />
-                <Route path="/finanzas/*" element={<Navigate to="/cafeteria" replace />} />
-                <Route path="/rrhh/*" element={<Navigate to="/cafeteria" replace />} />
-
-                {/* Rutas exclusivas del módulo de Cafetería */}
-                <Route path="/cafeteria" element={<CafeteriaDashboardPage />} />
-                <Route path="/cafeteria/productos" element={<CafeteriaProductosPage />} />
-                <Route path="/cafeteria/ventas" element={<CafeteriaVentasPage />} />
               </>
             ) : (
               <>
@@ -218,11 +192,6 @@ function App() {
                     <p className="mt-1 text-slate-500">Estadísticas de ventas, personas atendidas y arriendos.</p>
                   </div>
                 } />
-
-                {/* RUTAS DEL MÓDULO CAFETERÍA (FUDO) PARA ADMIN */}
-                <Route path="/cafeteria" element={<CafeteriaDashboardPage />} />
-                <Route path="/cafeteria/productos" element={<CafeteriaProductosPage />} />
-                <Route path="/cafeteria/ventas" element={<CafeteriaVentasPage />} />
 
                 <Route path="/oficinas-fisicas/dashboard" element={<Navigate to="/oficinas-fisicas/resumen" replace />} />
                 <Route path="/oficinas-fisicas/resumen" element={<OficinasFisicas />} />
