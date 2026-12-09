@@ -54,6 +54,7 @@ const reproducirZumbidoCiber = () => {
 export default function AlertaTiempoOficinas() {
   const navigate = useNavigate()
   const [alertasActivas, setAlertasActivas] = useState<ReservaVencida[]>([])
+  const [procesandoId, setProcesandoId] = useState<string | null>(null)
   const [audioHabilitado, setAudioHabilitado] = useState(true)
 
   const idsNotificadosRef = useRef<Set<string>>(new Set())
@@ -156,10 +157,21 @@ export default function AlertaTiempoOficinas() {
     setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
   }
 
-  const handleIrAEditar = (reserva: ReservaVencida) => {
-    idsSilenciadosRef.current.add(reserva.id)
-    setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
-    navigate('/oficinas-fisicas/particulares')
+  const handleIrAEditar = async (reserva: ReservaVencida) => {
+    setProcesandoId(reserva.id)
+    try {
+      idsSilenciadosRef.current.add(reserva.id)
+      if (reserva.estado_pago !== 'Cancelado') {
+        await supabase
+          .from('uso_oficinas_particulares')
+          .update({ estado_pago: 'Pendiente' })
+          .eq('id', reserva.id)
+      }
+      setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
+      navigate('/oficinas-fisicas/particulares')
+    } finally {
+      setProcesandoId(null)
+    }
   }
 
   if (alertasActivas.length === 0) return null
@@ -232,8 +244,9 @@ export default function AlertaTiempoOficinas() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
                   <button
                     type="button"
+                    disabled={procesandoId === reserva.id}
                     onClick={() => handleMarcarRetirado(reserva)}
-                    className="flex items-center justify-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-2.5 px-3 rounded-xl text-xs shadow transition"
+                    className="flex items-center justify-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold py-2.5 px-3 rounded-xl text-xs shadow transition"
                   >
                     <CheckCircle2 size={15} />
                     Ya se retiró
@@ -241,8 +254,9 @@ export default function AlertaTiempoOficinas() {
 
                   <button
                     type="button"
-                    onClick={() => handleIrAEditar(reserva)}
-                    className="flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 font-bold py-2.5 px-3 rounded-xl text-xs shadow-2xs transition"
+                    disabled={procesandoId === reserva.id}
+                    onClick={() => void handleIrAEditar(reserva)}
+                    className="flex items-center justify-center gap-1.5 bg-white hover:bg-slate-100 disabled:opacity-50 text-slate-800 border border-slate-300 font-bold py-2.5 px-3 rounded-xl text-xs shadow-2xs transition"
                   >
                     <Edit2 size={14} /> Ajustar / Cobrar al salir
                   </button>
