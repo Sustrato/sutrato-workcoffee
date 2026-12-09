@@ -28,6 +28,11 @@ import CateringPagosPage from './pages/CateringPagosPage'
 import CateringCalculadoraPage from './pages/CateringCalculadoraPage'
 import CateringCalendarioPage from './pages/CateringCalendarioPage'
 
+// Páginas del Módulo Fudo Cafetería (NUEVO)
+import CafeteriaDashboardPage from './pages/cafeteria/CafeteriaDashboardPage'
+import CafeteriaProductosPage from './pages/cafeteria/CafeteriaProductosPage'
+import CafeteriaVentasPage from './pages/cafeteria/CafeteriaVentasPage'
+
 // Páginas del Módulo de Finanzas
 import PanelGeneralFinanzas from './pages/PanelGeneralFinanzas'
 import VentasDiarias from './pages/VentasDiarias'
@@ -44,6 +49,9 @@ import PracticantesPage from './pages/PracticantesPage'
 import ExternosPage from './pages/ExternosPage'
 import DocumentosRRHHPage from './pages/DocumentosRRHHPage'
 import ReportesRRHHPage from './pages/ReportesRRHHPage'
+
+// Tiempo terminado de oficinas fisicas
+import AlertaTiempoOficinas from './components/AlertaTiempoOficinas'
 
 // Lazy loading para páginas secundarias
 const Contratos = lazy(() => import('./pages/Contratos'))
@@ -64,10 +72,17 @@ function App() {
           .from('user_roles')
           .select('role')
           .eq('user_id', session.user.id)
-          .single()
-        
-        if (data) {
-          setUserRole(data.role)
+
+        // Verificamos si tiene el rol de cafetería, OfFisica o rrhh
+        const roles = data?.map(r => r.role) || []
+        if (roles.includes('cafeteria')) {
+          setUserRole('cafeteria')
+        } else if (roles.includes('OfFisica')) {
+          setUserRole('OfFisica')
+        } else if (roles.includes('rrhh')) {
+          setUserRole('rrhh')
+        } else {
+          setUserRole(roles[0] || 'admin')
         }
       }
       setLoadingRole(false)
@@ -80,10 +95,16 @@ function App() {
           .from('user_roles')
           .select('role')
           .eq('user_id', session.user.id)
-          .single()
-        
-        if (data) {
-          setUserRole(data.role)
+
+        const roles = data?.map(r => r.role) || []
+        if (roles.includes('cafeteria')) {
+          setUserRole('cafeteria')
+        } else if (roles.includes('OfFisica')) {
+          setUserRole('OfFisica')
+        } else if (roles.includes('rrhh')) {
+          setUserRole('rrhh')
+        } else {
+          setUserRole(roles[0] || 'admin')
         }
       } else {
         setUserRole(null)
@@ -102,12 +123,14 @@ function App() {
 
   return (
     <BrowserRouter>
+      {userRole && <AlertaTiempoOficinas />}
+
       <Routes>
         <Route path="/" element={<Login />} />
         <Route path="/login" element={<Login />} />
         <Route element={<TrustedDeviceGate />}>
           <Route element={<MainLayout />}>
-            
+
             {userRole === 'OfFisica' ? (
               <>
                 <Route path="/dashboard" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
@@ -119,7 +142,7 @@ function App() {
                 <Route path="/historial-sii" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/reportes" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/configuracion/plantilla-contrato" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                
+
                 <Route path="/oficinas-fisicas/dashboard" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/oficinas-fisicas/resumen" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/oficinas-fisicas/administracion" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
@@ -127,28 +150,29 @@ function App() {
                 <Route path="/oficinas-fisicas/plantilla-contrato" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/oficinas-fisicas/historial-sii" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/oficinas-fisicas/reportes" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                
-                <Route path="/catering/dashboard" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/catering/clientes" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/catering/pedidos" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/catering/calculadora" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/catering/calendario" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/catering/pagos" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/catering/reportes" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
 
-                <Route path="/finanzas/panel-general" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/finanzas/ventas-diarias" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/finanzas/liquidaciones" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/finanzas/egresos" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/finanzas/traspasos" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/finanzas/banco-chile" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-                <Route path="/finanzas/estado-resultados" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
-
-                {/* Redirecciones de RRHH para rol limitado */}
+                <Route path="/catering/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
+                <Route path="/finanzas/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
                 <Route path="/rrhh/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
+                <Route path="/cafeteria/*" element={<Navigate to="/oficinas-fisicas/particulares" replace />} />
 
                 <Route path="/oficinas-fisicas/particulares" element={<ClientesParticularesPage />} />
                 <Route path="/oficinas-fisicas/calendario" element={<CalendarioOficinasPage />} />
+              </>
+            ) : userRole === 'cafeteria' ? (
+              <>
+                {/* Redirecciones para el rol exclusivo de Cafetería */}
+                <Route path="/dashboard" element={<Navigate to="/cafeteria" replace />} />
+                <Route path="/documentos" element={<Navigate to="/cafeteria" replace />} />
+                <Route path="/oficinas-fisicas/*" element={<Navigate to="/cafeteria" replace />} />
+                <Route path="/catering/*" element={<Navigate to="/cafeteria" replace />} />
+                <Route path="/finanzas/*" element={<Navigate to="/cafeteria" replace />} />
+                <Route path="/rrhh/*" element={<Navigate to="/cafeteria" replace />} />
+
+                {/* Rutas exclusivas del módulo de Cafetería */}
+                <Route path="/cafeteria" element={<CafeteriaDashboardPage />} />
+                <Route path="/cafeteria/productos" element={<CafeteriaProductosPage />} />
+                <Route path="/cafeteria/ventas" element={<CafeteriaVentasPage />} />
               </>
             ) : (
               <>
@@ -181,7 +205,7 @@ function App() {
                     <PlantillaContrato />
                   </Suspense>
                 } />
-                
+
                 <Route path="/catering/dashboard" element={<CateringClientesPage />} />
                 <Route path="/catering/clientes" element={<CateringClientesPage />} />
                 <Route path="/catering/pedidos" element={<CateringPedidosPage />} />
@@ -194,6 +218,11 @@ function App() {
                     <p className="mt-1 text-slate-500">Estadísticas de ventas, personas atendidas y arriendos.</p>
                   </div>
                 } />
+
+                {/* RUTAS DEL MÓDULO CAFETERÍA (FUDO) PARA ADMIN */}
+                <Route path="/cafeteria" element={<CafeteriaDashboardPage />} />
+                <Route path="/cafeteria/productos" element={<CafeteriaProductosPage />} />
+                <Route path="/cafeteria/ventas" element={<CafeteriaVentasPage />} />
 
                 <Route path="/oficinas-fisicas/dashboard" element={<Navigate to="/oficinas-fisicas/resumen" replace />} />
                 <Route path="/oficinas-fisicas/resumen" element={<OficinasFisicas />} />
