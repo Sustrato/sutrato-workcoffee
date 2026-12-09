@@ -15,6 +15,7 @@ interface ReservaVencida {
   horas_calculadas: number
   monto_total: number
   estado_pago: string
+  retirado?: boolean
   clientes_particulares?: {
     nombre_completo: string
     rut: string
@@ -100,6 +101,7 @@ export default function AlertaTiempoOficinas() {
         horas_calculadas,
         monto_total,
         estado_pago,
+        retirado,
         clientes_particulares (
           nombre_completo,
           rut,
@@ -107,13 +109,14 @@ export default function AlertaTiempoOficinas() {
         )
       `)
       .eq('modalidad', 'Por hora')
+      .eq('retirado', false)
       .neq('estado_pago', 'Cancelado')
       .lte('fecha_inicio', hoyStr)
 
     if (error || !data) return
 
     const vencidasHoy = (data as unknown as ReservaVencida[]).filter((r) => {
-      if (idsSilenciadosRef.current.has(r.id)) return false
+      if (idsSilenciadosRef.current.has(r.id) || r.retirado) return false
       const fFin = (r.fecha_fin || r.fecha_inicio)?.split('T')[0]
       if (fFin !== hoyStr) return false
       if (!r.hora_fin) return false
@@ -152,9 +155,18 @@ export default function AlertaTiempoOficinas() {
     }
   }, [audioHabilitado])
 
-  const handleMarcarRetirado = (reserva: ReservaVencida) => {
-    idsSilenciadosRef.current.add(reserva.id)
-    setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
+  const handleMarcarRetirado = async (reserva: ReservaVencida) => {
+    setProcesandoId(reserva.id)
+    try {
+      idsSilenciadosRef.current.add(reserva.id)
+      setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
+      await supabase
+        .from('uso_oficinas_particulares')
+        .update({ retirado: true })
+        .eq('id', reserva.id)
+    } finally {
+      setProcesandoId(null)
+    }
   }
 
   const handleIrAEditar = async (reserva: ReservaVencida) => {
@@ -164,7 +176,7 @@ export default function AlertaTiempoOficinas() {
       if (reserva.estado_pago !== 'Cancelado') {
         await supabase
           .from('uso_oficinas_particulares')
-          .update({ estado_pago: 'Pendiente' })
+          .update({ estado_pago: 'Pendiente', retirado: false })
           .eq('id', reserva.id)
       }
       setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
@@ -245,7 +257,7 @@ export default function AlertaTiempoOficinas() {
                   <button
                     type="button"
                     disabled={procesandoId === reserva.id}
-                    onClick={() => handleMarcarRetirado(reserva)}
+                    onClick={() => void handleMarcarRetirado(reserva)}
                     className="flex items-center justify-center gap-1.5 bg-emerald-700 hover:bg-emerald-800 disabled:opacity-50 text-white font-bold py-2.5 px-3 rounded-xl text-xs shadow transition"
                   >
                     <CheckCircle2 size={15} />
