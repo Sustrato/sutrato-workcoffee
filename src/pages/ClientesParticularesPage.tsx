@@ -54,6 +54,15 @@ const normalizarRut = (valor: string) => {
   return valor.toLowerCase().replace(/[\.\-\s]/g, '')
 }
 
+const obtenerHoraActualChile = () => {
+  return new Date().toLocaleTimeString('es-CL', {
+    timeZone: 'America/Santiago',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false
+  })
+}
+
 const calcularHorasDesdeRango = (hIn: string, hOut: string): number | null => {
   if (!hIn || !hOut) return null
   const [hI, mI] = hIn.substring(0, 5).split(':').map(Number)
@@ -62,6 +71,64 @@ const calcularHorasDesdeRango = (hIn: string, hOut: string): number | null => {
   let diffMinutos = (hO * 60 + mO) - (hI * 60 + mI)
   if (diffMinutos < 0) diffMinutos += 24 * 60
   return Number((diffMinutos / 60).toFixed(2))
+}
+
+const calcularDetalleCobroActual = (
+  hInicio: string,
+  hSalida: string,
+  mod: string,
+  estado: string,
+  montoPagadoPrevio = 0
+) => {
+  if (estado === 'Cancelado') {
+    return {
+      horasTranscurridas: 0,
+      montoHastaAhora: 0,
+      montoPagado: 0,
+      saldoPendiente: 0
+    }
+  }
+
+  const horaAhora = obtenerHoraActualChile()
+  const [hI, mI] = (hInicio || '09:00').substring(0, 5).split(':').map(Number)
+  const [hA, mA] = horaAhora.substring(0, 5).split(':').map(Number)
+  const [hS, mS] = (hSalida || horaAhora).substring(0, 5).split(':').map(Number)
+
+  const minInicio = (isNaN(hI) ? 9 : hI) * 60 + (isNaN(mI) ? 0 : mI)
+  let minHastaAhora = (isNaN(hA) ? 9 : hA) * 60 + (isNaN(mA) ? 0 : mA)
+  let minSalida = (isNaN(hS) ? 10 : hS) * 60 + (isNaN(mS) ? 0 : mS)
+
+  if (minHastaAhora < minInicio) minHastaAhora += 24 * 60
+  if (minSalida < minInicio) minSalida += 24 * 60
+
+  // Si sigue Pendiente/Reservado, calcula hasta la hora actual (ej. 10:17);
+  // si ya está Pagado, respeta el tramo hasta hora de salida (ej. 10:04).
+  const minEfectivos =
+    estado === 'Pagado' ? Math.min(minHastaAhora, minSalida) : minHastaAhora
+
+  const diffMinutos = Math.max(0, minEfectivos - minInicio)
+  const horasTranscurridas = Number((diffMinutos / 60).toFixed(2))
+
+  let montoHastaAhora = 3000
+  if (mod === 'Por hora') {
+    montoHastaAhora = Math.max(3000, Math.round((diffMinutos / 60) * 3000))
+  } else if (mod === 'Por día') {
+    montoHastaAhora = 20000
+  } else if (mod === 'Por semana') {
+    montoHastaAhora = 102000
+  } else if (mod === 'Mensual') {
+    montoHastaAhora = 350000
+  }
+
+  const pagadoLimpio = Math.max(0, Number(montoPagadoPrevio) || 0)
+  const saldoPendiente = estado === 'Pagado' ? 0 : Math.max(0, montoHastaAhora - pagadoLimpio)
+
+  return {
+    horasTranscurridas,
+    montoHastaAhora,
+    montoPagado: pagadoLimpio,
+    saldoPendiente
+  }
 }
 
 export default function ClientesParticularesPage() {
@@ -104,6 +171,7 @@ export default function ClientesParticularesPage() {
 
   const [editingClienteId, setEditingClienteId] = useState<string | null>(null)
   const [editingVisitaId, setEditingVisitaId] = useState<string | null>(null)
+  const [montoYaPagadoVisita, setMontoYaPagadoVisita] = useState(0)
 
   const [clienteAEliminar, setClienteAEliminar] = useState<ClienteParticular | null>(null)
   const [confirmacionTexto, setConfirmacionTexto] = useState('')
@@ -336,6 +404,14 @@ export default function ClientesParticularesPage() {
     return 3000
   }
 
+  const detalleCobroActual = calcularDetalleCobroActual(
+    horaIngreso,
+    horaSalida,
+    modalidad,
+    estadoPago,
+    montoYaPagadoVisita
+  )
+
   const montoDevolucionReal = calcularMontoOriginal(horaIngreso, horaSalida, modalidad)
   const netoCalculado = estadoPago === 'Cancelado' ? 0 : Math.round(valorCalculado / 1.19)
   const ivaCalculado = estadoPago === 'Cancelado' ? 0 : valorCalculado - netoCalculado
@@ -449,6 +525,7 @@ export default function ClientesParticularesPage() {
 
   const resetFormularioArriendo = () => {
     setEditingVisitaId(null)
+    setMontoYaPagadoVisita(0)
     setVoucherFile(null)
     setVoucherActualUrl('')
     setEstadoPago('Pagado')
@@ -596,7 +673,8 @@ export default function ClientesParticularesPage() {
       setHorasCalculadas(Number(visita.horas_calculadas) || 1)
     }
 
-    setEstadoPago(visita.estado_pago || 'Pagado')
+    const estadoActual = visita.estado_pago || 'Pagado'
+    setEstadoPago(estadoActual)
     setFormaPago(visita.forma_pago || 'Transferencia')
     setIniciadoPorVisita(visita.iniciado_por || responsables[0]?.nombre || '')
     setCobradoPorVisita(visita.cobrado_por || '')
@@ -605,14 +683,26 @@ export default function ClientesParticularesPage() {
     setVoucherActualUrl(visita.voucher_url || '')
     setVoucherFile(null)
 
-    if (visita.estado_pago === 'Cancelado') {
+    const abonoPrevio =
+      estadoActual === 'Pagado'
+        ? Number(visita.monto_liquido ?? visita.monto_total ?? 0)
+        : estadoActual === 'Cancelado'
+        ? 0
+        : Number(visita.monto_liquido ?? 0)
+
+    setMontoYaPagadoVisita(abonoPrevio)
+
+    const detalle = calcularDetalleCobroActual(hIn, hOut, mod, estadoActual, abonoPrevio)
+
+    if (estadoActual === 'Cancelado') {
       setValorCalculado(0)
       setMontoLiquidoCustom(0)
-    } else if (visita.monto_total !== undefined && visita.monto_total !== null && Number(visita.monto_total) > 0) {
+    } else if (estadoActual === 'Pagado' && visita.monto_total !== undefined && visita.monto_total !== null && Number(visita.monto_total) > 0) {
       setValorCalculado(Number(visita.monto_total))
       setMontoLiquidoCustom(Number(visita.monto_liquido ?? visita.monto_total))
     } else {
-      calcularHorasYPrecios(hIn, hOut, mod)
+      setValorCalculado(detalle.montoHastaAhora)
+      setMontoLiquidoCustom(abonoPrevio > 0 ? abonoPrevio : detalle.saldoPendiente)
     }
   }
 
@@ -845,6 +935,14 @@ export default function ClientesParticularesPage() {
         .getPublicUrl(filePath)
       finalVoucherUrl = publicURLData.publicUrl
     }
+
+    const horasGuardadas =
+      estadoPago === 'Cancelado'
+        ? 0
+        : modalidad === 'Por hora'
+        ? (calcularHorasDesdeRango(horaIngreso, horaSalida) ?? horasCalculadas)
+        : horasCalculadas
+
     const payloadArriendo: any = {
       cliente_id: clienteSeleccionadoId,
       oficina_asignada: oficina,
@@ -853,7 +951,7 @@ export default function ClientesParticularesPage() {
       hora_inicio: horaIngreso,
       hora_fin: horaSalida,
       modalidad,
-      horas_calculadas: estadoPago === 'Cancelado' ? 0 : horasCalculadas,
+      horas_calculadas: horasGuardadas,
       monto_total: Number(valorCalculado),
       monto_neto: netoCalculado,
       iva: ivaCalculado,
@@ -1512,11 +1610,29 @@ export default function ClientesParticularesPage() {
                   </div>
                 )}
                 {editingVisitaId && (
-                  <div className="flex justify-between items-center bg-amber-100/70 border border-amber-300 p-2 rounded-lg text-[11px] text-amber-900">
-                    <span>✏️ Estás editando/cerrando una visita del historial (puedes cambiar a Pagado y actualizar aunque sea de otro día).</span>
-                    <button type="button" onClick={() => resetFormularioArriendo()} className="underline font-bold hover:text-amber-950">
-                      Cancelar edición / Crear nueva
-                    </button>
+                  <div className="space-y-2">
+                    <div className="flex justify-between items-center bg-amber-100/70 border border-amber-300 p-2 rounded-lg text-[11px] text-amber-900">
+                      <span>✏️ Estás editando/cerrando una visita del historial (puedes cambiar a Pagado y actualizar aunque sea de otro día).</span>
+                      <button type="button" onClick={() => resetFormularioArriendo()} className="underline font-bold hover:text-amber-950">
+                        Cancelar edición / Crear nueva
+                      </button>
+                    </div>
+                    {estadoPago !== 'Cancelado' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 bg-white border border-amber-200 rounded-xl p-3 text-[11px]">
+                        <div className="bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                          <p className="text-[10px] font-bold text-slate-500 uppercase">Lleva hasta ahora ({detalleCobroActual.horasTranscurridas}h)</p>
+                          <p className="text-sm font-black text-slate-900 mt-0.5">${detalleCobroActual.montoHastaAhora.toLocaleString('es-CL')}</p>
+                        </div>
+                        <div className="bg-emerald-50/70 border border-emerald-200 rounded-lg p-2.5">
+                          <p className="text-[10px] font-bold text-emerald-700 uppercase">Ya pagado / abonado</p>
+                          <p className="text-sm font-black text-emerald-800 mt-0.5">${detalleCobroActual.montoPagado.toLocaleString('es-CL')}</p>
+                        </div>
+                        <div className="bg-amber-50 border border-amber-300 rounded-lg p-2.5">
+                          <p className="text-[10px] font-bold text-amber-800 uppercase">Falta por cobrar</p>
+                          <p className="text-sm font-black text-amber-900 mt-0.5">${detalleCobroActual.saldoPendiente.toLocaleString('es-CL')}</p>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1607,7 +1723,21 @@ export default function ClientesParticularesPage() {
                       if (nuevoEstado === 'Cancelado') {
                         setValorCalculado(0)
                         setMontoLiquidoCustom(0)
-                      } else if (!editingVisitaId) {
+                      } else if (editingVisitaId) {
+                        const detalleNuevo = calcularDetalleCobroActual(
+                          horaIngreso,
+                          horaSalida,
+                          modalidad,
+                          nuevoEstado,
+                          montoYaPagadoVisita
+                        )
+                        setValorCalculado(detalleNuevo.montoHastaAhora)
+                        setMontoLiquidoCustom(
+                          nuevoEstado === 'Pagado'
+                            ? detalleNuevo.montoHastaAhora
+                            : detalleNuevo.saldoPendiente
+                        )
+                      } else {
                         calcularHorasYPrecios(horaIngreso, horaSalida, modalidad)
                       }
                     }}
