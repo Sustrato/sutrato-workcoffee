@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '../services/supabase'
 import { BellRing, Clock, CheckCircle2, X, Volume2, Edit2 } from 'lucide-react'
@@ -23,32 +23,28 @@ interface ReservaVencida {
   } | null
 }
 
-// Genera zumbido/timbre estilo ciber con Web Audio API
-const reproducirZumbidoCiber = () => {
+const STORAGE_KEY_SILENCIADOS = 'sutrato_alertas_oficinas_silenciados'
+
+const leerSilenciadosHoy = (hoyStr: string): Set<string> => {
   try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    const ctx = new AudioCtx()
+    const raw = sessionStorage.getItem(STORAGE_KEY_SILENCIADOS)
+    if (!raw) return new Set()
+    const parsed = JSON.parse(raw) as { fecha?: string; ids?: string[] }
+    if (parsed.fecha !== hoyStr || !Array.isArray(parsed.ids)) return new Set()
+    return new Set(parsed.ids)
+  } catch {
+    return new Set()
+  }
+}
 
-    const notas = [880, 1174.66, 880, 1318.51]
-    notas.forEach((frecuencia, idx) => {
-      const osc = ctx.createOscillator()
-      const gain = ctx.createGain()
-
-      osc.type = 'sawtooth'
-      osc.frequency.setValueAtTime(frecuencia, ctx.currentTime + idx * 0.16)
-
-      gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.16)
-      gain.gain.exponentialRampToValueAtTime(0.24, ctx.currentTime + idx * 0.16 + 0.03)
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.15)
-
-      osc.connect(gain)
-      gain.connect(ctx.destination)
-
-      osc.start(ctx.currentTime + idx * 0.16)
-      osc.stop(ctx.currentTime + idx * 0.16 + 0.16)
-    })
-  } catch (err) {
-    console.warn('Audio en espera de interacción del usuario:', err)
+const guardarSilenciadosHoy = (hoyStr: string, ids: Set<string>) => {
+  try {
+    sessionStorage.setItem(
+      STORAGE_KEY_SILENCIADOS,
+      JSON.stringify({ fecha: hoyStr, ids: Array.from(ids) })
+    )
+  } catch {
+    // Ignorar errores de almacenamiento
   }
 }
 
@@ -58,15 +54,61 @@ export default function AlertaTiempoOficinas() {
   const [procesandoId, setProcesandoId] = useState<string | null>(null)
   const [audioHabilitado, setAudioHabilitado] = useState(true)
 
+  const audioCtxRef = useRef<AudioContext | null>(null)
   const idsNotificadosRef = useRef<Set<string>>(new Set())
   const idsSilenciadosRef = useRef<Set<string>>(new Set())
+  const fechaActualRef = useRef<string>('')
+
+  const obtenerAudioContext = useCallback(() => {
+    if (!audioCtxRef.current) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
+      audioCtxRef.current = new AudioCtx()
+    }
+    if (audioCtxRef.current.state === 'suspended') {
+      void audioCtxRef.current.resume()
+    }
+    return audioCtxRef.current
+  }, [])
+
+  const reproducirZumbidoCiber = useCallback(() => {
+    try {
+      const ctx = obtenerAudioContext()
+      const notas = [880, 1174.66, 880, 1318.51]
+      notas.forEach((frecuencia, idx) => {
+        const osc = ctx.createOscillator()
+        const gain = ctx.createGain()
+
+        osc.type = 'sawtooth'
+        osc.frequency.setValueAtTime(frecuencia, ctx.currentTime + idx * 0.16)
+
+        gain.gain.setValueAtTime(0.001, ctx.currentTime + idx * 0.16)
+        gain.gain.exponentialRampToValueAtTime(0.24, ctx.currentTime + idx * 0.16 + 0.03)
+        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + idx * 0.16 + 0.15)
+
+        osc.connect(gain)
+        gain.connect(ctx.destination)
+
+        osc.start(ctx.currentTime + idx * 0.16)
+        osc.stop(ctx.currentTime + idx * 0.16 + 0.16)
+      })
+    } catch (err) {
+      console.warn('Audio en espera de interacción del usuario:', err)
+    }
+  }, [obtenerAudioContext])
+
+  const silenciarIds = useCallback((ids: string[]) => {
+    ids.forEach((id) => idsSilenciadosRef.current.add(id))
+    if (fechaActualRef.current) {
+      guardarSilenciadosHoy(fechaActualRef.current, idsSilenciadosRef.current)
+    }
+  }, [])
 
   useEffect(() => {
     const desbloquearAudio = () => {
       try {
-        const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-        const ctx = new AudioCtx()
-        if (ctx.state === 'suspended') ctx.resume()
+        obtenerAudioContext()
         setAudioHabilitado(true)
       } catch {
         // Ignorar
@@ -74,12 +116,23 @@ export default function AlertaTiempoOficinas() {
       window.removeEventListener('click', desbloquearAudio)
     }
     window.addEventListener('click', desbloquearAudio)
-    return () => window.removeEventListener('click', desbloquearAudio)
-  }, [])
+    return () => {
+      window.removeEventListener('click', desbloquearAudio)
+      if (audioCtxRef.current) {
+        void audioCtxRef.current.close()
+        audioCtxRef.current = null
+      }
+    }
+  }, [obtenerAudioContext])
 
-  const revisarTiemposVencidos = async () => {
+  const revisarTiemposVencidos = useCallback(async () => {
     const ahora = new Date()
     const hoyStr = ahora.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+    if (fechaActualRef.current !== hoyStr) {
+      fechaActualRef.current = hoyStr
+      idsSilenciadosRef.current = leerSilenciadosHoy(hoyStr)
+    }
+
     const horaActualStr = ahora.toLocaleTimeString('es-CL', {
       timeZone: 'America/Santiago',
       hour: '2-digit',
@@ -132,11 +185,13 @@ export default function AlertaTiempoOficinas() {
       vencidasHoy.forEach((r) => idsNotificadosRef.current.add(r.id))
       reproducirZumbidoCiber()
     }
-  }
+  }, [audioHabilitado, reproducirZumbidoCiber])
 
   useEffect(() => {
-    revisarTiemposVencidos()
-    const intervalo = setInterval(revisarTiemposVencidos, 15000)
+    void revisarTiemposVencidos()
+    const intervalo = setInterval(() => {
+      void revisarTiemposVencidos()
+    }, 15000)
 
     const canal = supabase
       .channel('global:alerta_tiempo_oficinas')
@@ -144,26 +199,32 @@ export default function AlertaTiempoOficinas() {
         'postgres_changes',
         { event: '*', schema: 'public', table: 'uso_oficinas_particulares' },
         () => {
-          revisarTiemposVencidos()
+          void revisarTiemposVencidos()
         }
       )
       .subscribe()
 
     return () => {
       clearInterval(intervalo)
-      supabase.removeChannel(canal)
+      void supabase.removeChannel(canal)
     }
-  }, [audioHabilitado])
+  }, [revisarTiemposVencidos])
 
   const handleMarcarRetirado = async (reserva: ReservaVencida) => {
     setProcesandoId(reserva.id)
     try {
-      idsSilenciadosRef.current.add(reserva.id)
-      setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
-      await supabase
+      const { error } = await supabase
         .from('uso_oficinas_particulares')
         .update({ retirado: true })
         .eq('id', reserva.id)
+
+      if (error) {
+        console.error('No se pudo actualizar retirado en Supabase:', error)
+        return
+      }
+
+      silenciarIds([reserva.id])
+      setAlertasActivas((prev) => prev.filter((item) => item.id !== reserva.id))
     } finally {
       setProcesandoId(null)
     }
@@ -172,7 +233,7 @@ export default function AlertaTiempoOficinas() {
   const handleIrAEditar = async (reserva: ReservaVencida) => {
     setProcesandoId(reserva.id)
     try {
-      idsSilenciadosRef.current.add(reserva.id)
+      silenciarIds([reserva.id])
       if (reserva.estado_pago !== 'Cancelado') {
         await supabase
           .from('uso_oficinas_particulares')
@@ -284,7 +345,7 @@ export default function AlertaTiempoOficinas() {
           <button
             type="button"
             onClick={() => {
-              alertasActivas.forEach((a) => idsSilenciadosRef.current.add(a.id))
+              silenciarIds(alertasActivas.map((a) => a.id))
               setAlertasActivas([])
             }}
             className="inline-flex items-center gap-1 font-bold text-slate-700 hover:text-slate-950"
