@@ -51,7 +51,8 @@ interface Pago {
   factura_url?: string | null
 }
 
-type CsvExportOption = 'completo' | 'empresas' | 'pagos'
+type CsvExportOption = 'completo' | 'empresas' | 'pagos' | 'clasificacion'
+type SituacionCartera = 'AL DÍA' | 'ATRASADA' | 'POR VENCER' | 'DESVINCULADA' | 'NO VIGENTE'
 type EstadoEmpresaFilter = 'TODAS' | 'VIGENTE' | 'NO VIGENTE' | 'DESVINCULADA'
 type VencimientoFilter = 'TODOS' | 'green' | 'yellow' | 'red'
 type FilterPopover = 'estado' | 'vencimiento' | null
@@ -231,6 +232,16 @@ function getEstadoEmpresa(estado: Empresa['estado']): Exclude<EstadoEmpresaFilte
   if (!normalized || ['VIGENTE', 'ACTIVO', 'ACTIVA', 'TRUE', 'AL DIA'].includes(normalized)) return 'VIGENTE'
   if (normalized === 'DESVINCULADA') return 'DESVINCULADA'
   return 'NO VIGENTE'
+}
+
+function getSituacionExportacion(empresa: Empresa): SituacionCartera {
+  if (isDesvinculada(empresa.estado)) return 'DESVINCULADA'
+  if (!isVigente(empresa.estado)) return 'NO VIGENTE'
+
+  const dueStatus = getPaymentDueStatus(getLatestNextPayment(empresa.pagos))
+  if (dueStatus.color === 'red') return 'ATRASADA'
+  if (dueStatus.color === 'yellow') return 'POR VENCER'
+  return 'AL DÍA'
 }
 
 function escapeCsv(value: string): string {
@@ -479,7 +490,56 @@ export default function Empresas() {
     const payments = companiesToExport.flatMap((empresa) =>
       (empresa.pagos ?? []).map((pago) => ({ empresa, pago })),
     )
-    if (option === 'empresas') {
+    if (option === 'clasificacion') {
+      const prioridad: Record<SituacionCartera, number> = {
+        'ATRASADA': 1,
+        'POR VENCER': 2,
+        'AL DÍA': 3,
+        'NO VIGENTE': 4,
+        'DESVINCULADA': 5,
+      }
+      const situacionHeaders = [
+        'Situación de cartera',
+        'Detalle vencimiento',
+        'Próximo pago',
+        'Empresa',
+        'RUT',
+        'Dirección',
+        'Representante Legal',
+        'RUT Representante',
+        'Contacto',
+        'Correo electrónico',
+        'Frecuencia de pago',
+        'Vigencia',
+      ]
+      const rowsClasificadas = [...companiesToExport]
+        .map((empresa) => {
+          const proximoPago = getLatestNextPayment(empresa.pagos) ?? ''
+          const due = getPaymentDueStatus(proximoPago)
+          const situacion = getSituacionExportacion(empresa)
+          return {
+            situacion,
+            row: [
+              situacion,
+              due.label,
+              proximoPago,
+              empresa.nombre,
+              empresa.rut,
+              empresa.direccion,
+              empresa.representante_legal,
+              empresa.rut_representante,
+              empresa.contacto,
+              empresa.email ?? '',
+              (empresa.frecuencia ?? '').toLocaleUpperCase('es-CL'),
+              getEstadoEmpresa(empresa.estado),
+            ],
+          }
+        })
+        .sort((a, b) => (prioridad[a.situacion] ?? 99) - (prioridad[b.situacion] ?? 99))
+        .map((item) => item.row)
+
+      downloadCsv(`empresas_al_dia_atrasadas_desvinculadas_${date}.csv`, situacionHeaders, rowsClasificadas)
+    } else if (option === 'empresas') {
       downloadCsv(`empresas_${date}.csv`, companyHeaders, companiesToExport.map(companyRow))
     } else if (option === 'pagos') {
       downloadCsv(
@@ -1068,6 +1128,18 @@ export default function Empresas() {
                 <button
                   type="button"
                   role="menuitem"
+                  onClick={() => handleExportCsv('clasificacion')}
+                  className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-primary-50 focus:bg-primary-50 focus:outline-none"
+                >
+                  <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-primary-600" />
+                  <span>
+                    <span className="block text-sm font-semibold text-slate-800">Lista: Al día, Atrasadas y Desvinculadas</span>
+                    <span className="mt-0.5 block text-xs text-slate-500">Agrupa y etiqueta según estado de cobro y vigencia</span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
                   onClick={() => handleExportCsv('completo')}
                   className="flex w-full items-start gap-3 rounded-lg px-3 py-2.5 text-left transition hover:bg-primary-50 focus:bg-primary-50 focus:outline-none"
                 >
@@ -1115,7 +1187,6 @@ export default function Empresas() {
         </div>
       </section>
 
-      {/* MODAL DE ELIMINACIÓN DE PAGO CON Z-INDEX SUPERIOR Y VALIDACIÓN ESTRICTA */}
       {pagoToDelete && (
         <div className="fixed inset-0 z-[9999] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4 backdrop-blur-[2px]">
           <section role="alertdialog" aria-modal="true" aria-labelledby="delete-payment-title" aria-describedby="delete-payment-warning" className="my-auto w-full max-w-lg overflow-hidden rounded-2xl border border-rose-100 bg-white shadow-2xl shadow-slate-950/30">
@@ -1148,18 +1219,18 @@ export default function Empresas() {
               {deletePagoError && <p role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{deletePagoError}</p>}
             </div>
             <div className="flex flex-col-reverse gap-3 border-t border-slate-100 px-6 py-4 sm:flex-row sm:justify-end">
-              <button 
-                type="button" 
-                onClick={() => { setPagoToDelete(null); setDeletePagoConfirmation(''); setDeletePagoError('') }} 
-                disabled={isDeletingPago} 
+              <button
+                type="button"
+                onClick={() => { setPagoToDelete(null); setDeletePagoConfirmation(''); setDeletePagoError('') }}
+                disabled={isDeletingPago}
                 className="h-10 rounded-lg border border-slate-200 px-4 text-sm font-semibold text-slate-600 transition hover:bg-slate-50 disabled:opacity-50"
               >
                 Cancelar
               </button>
-              <button 
-                type="button" 
-                onClick={() => void handleDeletePago()} 
-                disabled={isDeletingPago || deletePagoConfirmation.trim() !== 'ELIMINAR'} 
+              <button
+                type="button"
+                onClick={() => void handleDeletePago()}
+                disabled={isDeletingPago || deletePagoConfirmation.trim() !== 'ELIMINAR'}
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-lg bg-rose-600 px-4 text-sm font-semibold text-white transition hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 {isDeletingPago ? <LoaderCircle size={16} className="animate-spin" /> : <Trash2 size={16} />}
@@ -1744,7 +1815,7 @@ export default function Empresas() {
                     <p className="mt-1 text-xs text-slate-500">Se calcula según la frecuencia y puedes ajustarlo manualmente.</p>
                   </div>
                 </div>
-                
+
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
                     <label htmlFor="pago-voucher" className="mb-1.5 block text-sm font-medium text-slate-700">Comprobante de pago (opcional)</label>
@@ -1902,7 +1973,7 @@ export default function Empresas() {
                 <label htmlFor="edit-pago-liquido" className="mb-1.5 block text-sm font-medium text-slate-700">Monto líquido recibido (opcional)</label>
                 <input id="edit-pago-liquido" type="number" min="0" max={brutoEditadoPreview || undefined} step="0.01" value={pagoEditForm.monto_liquido} onChange={(event) => setPagoEditForm((current) => ({ ...current, monto_liquido: event.target.value }))} placeholder="Vacío = igual al bruto" className="h-10 w-full rounded-lg border border-slate-200 px-3 text-sm outline-none focus:border-primary-500 focus:ring-2 focus:ring-primary-100" />
               </div>
-              
+
               <div className="space-y-4">
                 <div className="space-y-2">
                   <p className="block text-sm font-medium text-slate-700">Comprobante de pago</p>
