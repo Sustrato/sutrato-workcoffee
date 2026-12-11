@@ -54,6 +54,16 @@ const normalizarRut = (valor: string) => {
   return valor.toLowerCase().replace(/[\.\-\s]/g, '')
 }
 
+const calcularHorasDesdeRango = (hIn: string, hOut: string): number | null => {
+  if (!hIn || !hOut) return null
+  const [hI, mI] = hIn.substring(0, 5).split(':').map(Number)
+  const [hO, mO] = hOut.substring(0, 5).split(':').map(Number)
+  if (isNaN(hI) || isNaN(mI) || isNaN(hO) || isNaN(mO)) return null
+  let diffMinutos = (hO * 60 + mO) - (hI * 60 + mI)
+  if (diffMinutos < 0) diffMinutos += 24 * 60
+  return Number((diffMinutos / 60).toFixed(2))
+}
+
 export default function ClientesParticularesPage() {
   const [clientes, setClientes] = useState<ClienteParticular[]>([])
   const [searchTerm, setSearchTerm] = useState('')
@@ -524,6 +534,17 @@ export default function ClientesParticularesPage() {
     window.open(url, '_blank')
   }
 
+  const actualizarHorasDesdeRango = (hIn: string, hOut: string, mod: string) => {
+    if (mod === 'Por hora') {
+      const horasRango = calcularHorasDesdeRango(hIn, hOut)
+      if (horasRango !== null) {
+        setHorasCalculadas(horasRango)
+        return horasRango
+      }
+    }
+    return null
+  }
+
   const calcularHorasYPrecios = (hIn: string, hOut: string, mod: string) => {
     if (!hIn || !hOut) return
     const hInParts = hIn.substring(0, 5)
@@ -567,7 +588,14 @@ export default function ClientesParticularesPage() {
 
     const mod = visita.modalidad || 'Por hora'
     setModalidad(mod)
-    setHorasCalculadas(Number(visita.horas_calculadas) || 1)
+
+    const horasRango = calcularHorasDesdeRango(hIn, hOut)
+    if (mod === 'Por hora' && horasRango !== null) {
+      setHorasCalculadas(horasRango)
+    } else {
+      setHorasCalculadas(Number(visita.horas_calculadas) || 1)
+    }
+
     setEstadoPago(visita.estado_pago || 'Pagado')
     setFormaPago(visita.forma_pago || 'Transferencia')
     setIniciadoPorVisita(visita.iniciado_por || responsables[0]?.nombre || '')
@@ -1147,7 +1175,7 @@ export default function ClientesParticularesPage() {
             </p>
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex justify-center">
               <QRCodeSVG
-                value={`https://forms.zohopublic.com/rotaryconcordia1/form/Aceptacionterminossutrato/formperma/dEiuFyNghAj8CFZhy7d5P7knBvun9DFBkH6HX0l2Bh4?zf_lang=en&Field_3=${encodeURIComponent(clienteQrSeleccionado.rut || '')}&Field_4=${encodeURIComponent(clienteQrSeleccionado.telefono || '')}&Field_5=${encodeURIComponent(clienteQrSeleccionado.correo || '')}&Field_6=${encodeURIComponent(clienteQrSeleccionado.nombre_completo || '')}&Field_7=${encodeURIComponent(clienteQrSeleccionado.rut_empresa || '')}&Field_9=Oficina%201`}
+                value={`https://forms.zohopublic.com/rotaryconcordia1/form/Aceptacionterminossutrato/formperma/dEiuFyNghAj8CFZhy7d5P7knBvun9DFBkH6HX0l2Bh4?zf_lang=en&Field_15=${encodeURIComponent(clienteQrSeleccionado.rut || '')}&Field_4=${encodeURIComponent(clienteQrSeleccionado.telefono || '')}&Field_5=${encodeURIComponent(clienteQrSeleccionado.correo || '')}&Field_6=${encodeURIComponent(clienteQrSeleccionado.nombre_completo || '')}&Field_7=${encodeURIComponent(clienteQrSeleccionado.rut_empresa || '')}&Field_9=Oficina%201`}
                 size={180}
               />
             </div>
@@ -1520,7 +1548,11 @@ export default function ClientesParticularesPage() {
                       const nuevaMod = e.target.value
                       setModalidad(nuevaMod)
                       if (estadoPago !== 'Cancelado') {
-                        calcularHorasYPrecios(horaIngreso, horaSalida, nuevaMod)
+                        if (editingVisitaId) {
+                          actualizarHorasDesdeRango(horaIngreso, horaSalida, nuevaMod)
+                        } else {
+                          calcularHorasYPrecios(horaIngreso, horaSalida, nuevaMod)
+                        }
                       }
                     }}
                     className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none bg-white"
@@ -1600,8 +1632,12 @@ export default function ClientesParticularesPage() {
                       onChange={(e) => {
                         const val = e.target.value
                         setHoraIngreso(val)
-                        if (estadoPago !== 'Cancelado' && !editingVisitaId) {
-                          calcularHorasYPrecios(val, horaSalida, modalidad)
+                        if (estadoPago !== 'Cancelado') {
+                          if (editingVisitaId) {
+                            actualizarHorasDesdeRango(val, horaSalida, modalidad)
+                          } else {
+                            calcularHorasYPrecios(val, horaSalida, modalidad)
+                          }
                         }
                       }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C5A059] font-extrabold text-slate-900 bg-white cursor-pointer"
@@ -1650,8 +1686,12 @@ export default function ClientesParticularesPage() {
                       onChange={(e) => {
                         const val = e.target.value
                         setHoraSalida(val)
-                        if (estadoPago !== 'Cancelado' && !editingVisitaId) {
-                          calcularHorasYPrecios(horaIngreso, val, modalidad)
+                        if (estadoPago !== 'Cancelado') {
+                          if (editingVisitaId) {
+                            actualizarHorasDesdeRango(horaIngreso, val, modalidad)
+                          } else {
+                            calcularHorasYPrecios(horaIngreso, val, modalidad)
+                          }
                         }
                       }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#C5A059] font-extrabold text-slate-900 bg-white cursor-pointer"
