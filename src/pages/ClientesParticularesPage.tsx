@@ -101,8 +101,6 @@ const calcularDetalleCobroActual = (
   if (minHastaAhora < minInicio) minHastaAhora += 24 * 60
   if (minSalida < minInicio) minSalida += 24 * 60
 
-  // Si sigue Pendiente/Reservado, calcula hasta la hora actual (ej. 10:17);
-  // si ya está Pagado, respeta el tramo hasta hora de salida (ej. 10:04).
   const minEfectivos =
     estado === 'Pagado' ? Math.min(minHastaAhora, minSalida) : minHastaAhora
 
@@ -120,8 +118,12 @@ const calcularDetalleCobroActual = (
     montoHastaAhora = 350000
   }
 
-  const pagadoLimpio = Math.max(0, Number(montoPagadoPrevio) || 0)
-  const saldoPendiente = estado === 'Pagado' ? 0 : Math.max(0, montoHastaAhora - pagadoLimpio)
+  // En 'Pendiente' aún no hay pago registrado; en 'Reservado' o 'Pagado' sí se considera el abono/pago previo
+  const pagadoLimpio =
+    estado === 'Pendiente' ? 0 : Math.max(0, Number(montoPagadoPrevio) || 0)
+
+  const saldoPendiente =
+    estado === 'Pagado' ? 0 : Math.max(0, montoHastaAhora - pagadoLimpio)
 
   return {
     horasTranscurridas,
@@ -415,7 +417,10 @@ export default function ClientesParticularesPage() {
   const montoDevolucionReal = calcularMontoOriginal(horaIngreso, horaSalida, modalidad)
   const netoCalculado = estadoPago === 'Cancelado' ? 0 : Math.round(valorCalculado / 1.19)
   const ivaCalculado = estadoPago === 'Cancelado' ? 0 : valorCalculado - netoCalculado
-  const comisionTarjetaCalculada = estadoPago === 'Cancelado' ? 0 : Math.max(0, valorCalculado - montoLiquidoCustom)
+  const comisionTarjetaCalculada =
+    estadoPago === 'Cancelado' || estadoPago === 'Pendiente'
+      ? 0
+      : Math.max(0, valorCalculado - montoLiquidoCustom)
 
   const [voucherFile, setVoucherFile] = useState<File | null>(null)
   const [voucherActualUrl, setVoucherActualUrl] = useState<string>('')
@@ -648,7 +653,7 @@ export default function ClientesParticularesPage() {
         calculado = 350000
       }
       setValorCalculado(calculado)
-      setMontoLiquidoCustom(calculado)
+      setMontoLiquidoCustom(estadoPago === 'Pendiente' ? 0 : calculado)
     }
   }
 
@@ -684,11 +689,9 @@ export default function ClientesParticularesPage() {
     setVoucherFile(null)
 
     const abonoPrevio =
-      estadoActual === 'Pagado'
-        ? Number(visita.monto_liquido ?? visita.monto_total ?? 0)
-        : estadoActual === 'Cancelado'
+      estadoActual === 'Pendiente' || estadoActual === 'Cancelado'
         ? 0
-        : Number(visita.monto_liquido ?? 0)
+        : Number(visita.monto_liquido ?? visita.monto_total ?? 0)
 
     setMontoYaPagadoVisita(abonoPrevio)
 
@@ -697,7 +700,15 @@ export default function ClientesParticularesPage() {
     if (estadoActual === 'Cancelado') {
       setValorCalculado(0)
       setMontoLiquidoCustom(0)
-    } else if (estadoActual === 'Pagado' && visita.monto_total !== undefined && visita.monto_total !== null && Number(visita.monto_total) > 0) {
+    } else if (estadoActual === 'Pendiente') {
+      setValorCalculado(detalle.montoHastaAhora)
+      setMontoLiquidoCustom(0)
+    } else if (
+      estadoActual === 'Pagado' &&
+      visita.monto_total !== undefined &&
+      visita.monto_total !== null &&
+      Number(visita.monto_total) > 0
+    ) {
       setValorCalculado(Number(visita.monto_total))
       setMontoLiquidoCustom(Number(visita.monto_liquido ?? visita.monto_total))
     } else {
@@ -943,6 +954,9 @@ export default function ClientesParticularesPage() {
         ? (calcularHorasDesdeRango(horaIngreso, horaSalida) ?? horasCalculadas)
         : horasCalculadas
 
+    const liquidoGuardado =
+      estadoPago === 'Cancelado' || estadoPago === 'Pendiente' ? 0 : montoLiquidoCustom
+
     const payloadArriendo: any = {
       cliente_id: clienteSeleccionadoId,
       oficina_asignada: oficina,
@@ -955,7 +969,7 @@ export default function ClientesParticularesPage() {
       monto_total: Number(valorCalculado),
       monto_neto: netoCalculado,
       iva: ivaCalculado,
-      monto_liquido: montoLiquidoCustom,
+      monto_liquido: liquidoGuardado,
       comision_tarjeta: comisionTarjetaCalculada,
       estado_pago: estadoPago,
       forma_pago: formaPago,
@@ -1273,7 +1287,7 @@ export default function ClientesParticularesPage() {
             </p>
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 flex justify-center">
               <QRCodeSVG
-                value={`https://forms.zohopublic.com/rotaryconcordia1/form/Aceptacionterminossutrato/formperma/dEiuFyNghAj8CFZhy7d5P7knBvun9DFBkH6HX0l2Bh4?zf_lang=en&Field_15=${encodeURIComponent(clienteQrSeleccionado.rut || '')}&Field_4=${encodeURIComponent(clienteQrSeleccionado.telefono || '')}&Field_5=${encodeURIComponent(clienteQrSeleccionado.correo || '')}&Field_6=${encodeURIComponent(clienteQrSeleccionado.nombre_completo || '')}&Field_7=${encodeURIComponent(clienteQrSeleccionado.rut_empresa || '')}&Field_9=Oficina%201`}
+                value={`https://forms.zohopublic.com/rotaryconcordia1/form/Aceptacionterminossutrato/formperma/dEiuFyNghAj8CFZhy7d5P7knBvun9DFBkH6HX0l2Bh4?zf_lang=en&Field_15=${encodeURIComponent(clienteQrSeleccionado.rut || '')}&Field_4=${encodeURIComponent(clienteQrSeleccionado.telefono || '')}&Field_5=${encodeURIComponent(clienteQrSeleccionado.correo || '')}&Field_6=${encodeURIComponent(clienteQrSeleccionado.empresa || '')}&Field_7=${encodeURIComponent(clienteQrSeleccionado.rut_empresa || '')}&Field_9=Oficina%201`}
                 size={180}
               />
             </div>
@@ -1721,8 +1735,25 @@ export default function ClientesParticularesPage() {
                       const nuevoEstado = e.target.value
                       setEstadoPago(nuevoEstado)
                       if (nuevoEstado === 'Cancelado') {
+                        setMontoYaPagadoVisita(0)
                         setValorCalculado(0)
                         setMontoLiquidoCustom(0)
+                      } else if (nuevoEstado === 'Pendiente') {
+                        setMontoYaPagadoVisita(0)
+                        if (editingVisitaId) {
+                          const detallePendiente = calcularDetalleCobroActual(
+                            horaIngreso,
+                            horaSalida,
+                            modalidad,
+                            'Pendiente',
+                            0
+                          )
+                          setValorCalculado(detallePendiente.montoHastaAhora)
+                          setMontoLiquidoCustom(0)
+                        } else {
+                          calcularHorasYPrecios(horaIngreso, horaSalida, modalidad)
+                          setMontoLiquidoCustom(0)
+                        }
                       } else if (editingVisitaId) {
                         const detalleNuevo = calcularDetalleCobroActual(
                           horaIngreso,
